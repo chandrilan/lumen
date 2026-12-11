@@ -690,6 +690,16 @@ impl App {
         }
     }
 
+    pub fn privilege_result(&mut self, enabled: bool) {
+        if enabled {
+            self.info("Admin-Sitzung aktiv · sudo-Ticket wird im Hintergrund erneuert");
+        }
+    }
+
+    pub fn privilege_error(&mut self, error: &io::Error) {
+        self.fail(format!("Admin-Sitzung nicht aktiviert: {}", fs_ops::describe(error)));
+    }
+
     pub fn refresh_after_external(&mut self) {
         self.reload(None);
     }
