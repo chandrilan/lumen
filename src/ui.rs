@@ -306,7 +306,7 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     }
     let path_x = tab_x + after_tab + 1;
     let room = right.saturating_sub(path_x + 1);
-    let path = truncate_start(&tilde(&app.cwd, app.home.as_ref()), room);
+    let path = truncate_start(&app.display_cwd(), room);
     buf.put_str(path_x, 0, &path, Style::new(TEXT, MANTLE).bold(), room);
 }
 
