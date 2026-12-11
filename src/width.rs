@@ -143,4 +143,13 @@ mod tests {
         assert_eq!(truncate_start("/home/user/projects", 9), "…projects");
         assert_eq!(truncate_start("short", 9), "short");
     }
+    
+    #[test]
+    fn truncation_keeps_emoji_graphemes_intact() {
+        let family = "👨‍👩‍👧‍👦";
+        assert_eq!(str_width(family), 2);
+        assert_eq!(truncate(&format!("{family}x"), 2), "…");
+        assert_eq!(truncate(&format!("{family}x"), 3), format!("{family}…"));
+    }
+
 }
