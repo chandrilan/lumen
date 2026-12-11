@@ -210,19 +210,13 @@ fn needs_elevation(path: &Path) -> bool {
 }
 
 fn is_text_file(path: &Path) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let Ok((_, sample)) = fs_ops::read_file_prefix(path, 8192) else {
         return false;
     };
-    let mut sample = [0u8; 8192];
-    let Ok(read) = file.read(&mut sample) else {
-        return false;
-    };
-    let sample = &sample[..read];
     if sample.contains(&0) {
         return false;
     }
-    match std::str::from_utf8(sample) {
+    match std::str::from_utf8(&sample) {
         Ok(_) => true,
         Err(error) => error.error_len().is_none(),
     }
