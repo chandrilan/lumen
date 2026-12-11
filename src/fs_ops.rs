@@ -639,11 +639,39 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
 /// Verhindert, dass vorhandene Symlinks im Zielverzeichnis Archivpfade
 /// beim Entpacken aus dem Ziel heraus umleiten.
 fn validate_extraction_destination(destination: &Path, entries: &[String]) -> io::Result<()> {
-    let root = fs::symlink_metadata(destination)?;
-    if root.file_type().is_symlink() || !root.is_dir() {
+    let components: Vec<_> = destination.components().collect();
+    let mut current = PathBuf::new();
+    for (index, component) in components.iter().enumerate() {
+        match component {
+            Component::RootDir => current.push("/"),
+            Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            Component::Normal(part) => current.push(part),
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                return Err(io::Error::new(
+                    ErrorKind::PermissionDenied,
+                    "Archivziel enthält eine Parent-Pfadkomponente",
+                ));
+            }
+        }
+        let metadata = fs::symlink_metadata(&current)?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                format!("Archivziel enthält einen Symlink: {}", current.display()),
+            ));
+        }
+        if index + 1 < components.len() && !metadata.is_dir() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "Archivziel enthält eine nicht-Verzeichnis-Komponente",
+            ));
+        }
+    }
+    if !fs::symlink_metadata(destination)?.is_dir() {
         return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            "Archivziel ist kein echtes Verzeichnis",
+            ErrorKind::InvalidInput,
+            "Archivziel ist kein Verzeichnis",
         ));
     }
     for entry in entries {
