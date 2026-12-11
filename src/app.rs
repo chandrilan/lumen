@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::env;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::fs_ops::{self, Entry};
@@ -24,6 +24,10 @@ pub enum InputKind {
     Filter,
     GoTo,
 }
+
+/// Sortierreihenfolge der Dateiliste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortMode { Name, Size, Modified }
 
 /// Einzeiliges Eingabefeld in der unteren Zeile.
 #[derive(Debug)]
@@ -117,6 +121,8 @@ pub struct App {
     pub show_hidden: bool,
     pub filter: String,
     pub marks: HashSet<PathBuf>,
+    pub favorites: HashSet<PathBuf>,
+    pub sort_mode: SortMode,
     pub clipboard: Option<Clipboard>,
     pub mode: Mode,
     pub message: Option<Message>,
@@ -129,6 +135,28 @@ fn file_label(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+
+fn favorites_file() -> Option<PathBuf> {
+    if let Some(config) = env::var_os("XDG_CONFIG_HOME") { Some(PathBuf::from(config).join("lumen/favorites")) }
+    else { env::var_os("HOME").map(PathBuf::from).map(|home| home.join(".config/lumen/favorites")) }
+}
+
+fn load_favorites() -> HashSet<PathBuf> {
+    let Some(file) = favorites_file() else { return HashSet::new() };
+    std::fs::read_to_string(file).map(|text| text.lines().map(PathBuf::from).filter(|path| path.is_absolute()).collect()).unwrap_or_default()
+}
+
+fn save_favorites(favorites: &HashSet<PathBuf>) -> io::Result<()> {
+    let Some(file) = favorites_file() else { return Err(io::Error::new(io::ErrorKind::NotFound, "weder XDG_CONFIG_HOME noch HOME gesetzt")) };
+    let parent = file.parent().ok_or_else(|| io::Error::other("Konfigurationspfad ohne Elternordner"))?;
+    std::fs::create_dir_all(parent)?;
+    let mut paths: Vec<String> = favorites.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+    paths.sort();
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    for path in paths { writeln!(temp, "{path}")?; }
+    temp.persist(&file).map(|_| ()).map_err(|error| error.error)
 }
 
 /// „1 Eintrag“ / „n Einträge“.
@@ -155,6 +183,8 @@ impl App {
             show_hidden: false,
             filter: String::new(),
             marks: HashSet::new(),
+            favorites: load_favorites(),
+            sort_mode: SortMode::Name,
             clipboard: None,
             mode: Mode::Normal,
             message: None,
@@ -200,6 +230,7 @@ impl App {
 
     /// Berechnet die gefilterte Liste neu und hält `keep` ausgewählt, falls vorhanden.
     fn rebuild_view(&mut self, keep: Option<String>) {
+        self.sort_entries();
         let needle = self.filter.to_lowercase();
         self.visible = self
             .all
@@ -218,6 +249,43 @@ impl App {
             .unwrap_or_else(|| self.selected.min(last));
         self.clamp_scroll();
         self.update_preview();
+    }
+
+    fn sort_entries(&mut self) {
+        let mode = self.sort_mode;
+        self.all.sort_by(|a, b| {
+            let dirs = b.is_dir.cmp(&a.is_dir);
+            if dirs != std::cmp::Ordering::Equal { return dirs; }
+            let order = match mode {
+                SortMode::Name => fs_ops::natural_cmp(&a.name, &b.name),
+                SortMode::Size => b.size.cmp(&a.size).then_with(|| fs_ops::natural_cmp(&a.name, &b.name)),
+                SortMode::Modified => b.modified.cmp(&a.modified).then_with(|| fs_ops::natural_cmp(&a.name, &b.name)),
+            };
+            order.then_with(|| a.name.cmp(&b.name))
+        });
+    }
+
+    fn cycle_sort(&mut self) {
+        self.sort_mode = match self.sort_mode { SortMode::Name => SortMode::Size, SortMode::Size => SortMode::Modified, SortMode::Modified => SortMode::Name };
+        self.rebuild_view(self.current_name());
+        self.info(match self.sort_mode { SortMode::Name => "Sortierung: Name", SortMode::Size => "Sortierung: Größe (größte zuerst)", SortMode::Modified => "Sortierung: Änderung (neueste zuerst)" });
+    }
+
+    fn toggle_favorite(&mut self) {
+        let target = self.current().filter(|entry| entry.is_dir).map(|entry| entry.path.clone()).unwrap_or_else(|| self.cwd.clone());
+        if !self.favorites.remove(&target) { self.favorites.insert(target.clone()); }
+        match save_favorites(&self.favorites) {
+            Ok(()) => self.info(if self.favorites.contains(&target) { format!("Favorit hinzugefügt: {}", file_label(&target)) } else { format!("Favorit entfernt: {}", file_label(&target)) }),
+            Err(error) => self.fail(format!("Favoriten konnten nicht gespeichert werden: {}", fs_ops::describe(&error))),
+        }
+    }
+
+    fn next_favorite(&mut self) {
+        let mut favorites: Vec<PathBuf> = self.favorites.iter().filter(|path| path.is_dir()).cloned().collect();
+        favorites.sort();
+        if favorites.is_empty() { return self.info("Keine Favoriten gespeichert (f zum Hinzufügen)"); }
+        let next = favorites.iter().position(|path| path == &self.cwd).map_or(0, |i| (i + 1) % favorites.len());
+        self.change_dir(favorites[next].clone(), None);
     }
 
     fn clamp_scroll(&mut self) {
@@ -408,6 +476,9 @@ impl App {
             Key::Left | Key::Char('h') | Key::Backspace => self.go_up(),
             Key::Right | Key::Char('l') | Key::Enter => self.open_current(),
             Key::Char('~') => self.go_home(),
+            Key::Char('f') => self.toggle_favorite(),
+            Key::Char('F') => self.next_favorite(),
+            Key::Char('s') => self.cycle_sort(),
             Key::Char(':') => {
                 self.mode = Mode::Input(Input::new(InputKind::GoTo, &self.cwd.to_string_lossy()))
             }
@@ -736,6 +807,18 @@ mod tests {
             app.current().map(|entry| entry.name.as_str()),
             Some("inner.txt")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn sort_modes_keep_directories_first() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        app.sort_mode = SortMode::Size;
+        app.rebuild_view(None);
+        assert_eq!(names(&app)[0], "dir");
+        app.sort_mode = SortMode::Modified;
+        app.rebuild_view(None);
+        assert_eq!(app.len(), 3);
         Ok(())
     }
 
