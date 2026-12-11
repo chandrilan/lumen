@@ -180,7 +180,6 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-
 /// Ermittelt die rekursive Nutzdatenmenge und Elementanzahl eines Verzeichnisses.
 ///
 /// Es werden alle Einträge einschließlich versteckter Dateien gezählt. Symlinks
@@ -538,7 +537,6 @@ mod tests {
     use crate::testutil::TempDir;
     use std::time::Duration;
 
-
     #[test]
     fn directory_stats_count_nested_hidden_entries_without_following_symlinks() -> io::Result<()> {
         let tmp = TempDir::new()?;
@@ -554,7 +552,9 @@ mod tests {
 
         assert_eq!(directory_stats(&root)?, (7, 4));
         let entries = read_dir(tmp.path(), false)?;
-        let folder = entries.iter().find(|entry| entry.name == "root")
+        let folder = entries
+            .iter()
+            .find(|entry| entry.name == "root")
             .ok_or_else(|| io::Error::other("root fehlt"))?;
         assert_eq!(folder.size, 7);
         assert_eq!(folder.directory_items, Some(4));
