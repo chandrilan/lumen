@@ -791,6 +791,10 @@ impl App {
         ));
     }
 
+    pub fn external_error(&mut self, error: &io::Error) {
+        self.fail(format!("Externe Anwendung: {}", fs_ops::describe(error)));
+    }
+
     pub fn refresh_after_external(&mut self) {
         self.reload(None);
     }
