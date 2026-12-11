@@ -38,7 +38,7 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 | `z` | Neues Archiv aus der Auswahl erstellen |
 | `q` / `Ctrl-C` | Lumen beenden |
 
-Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgehen wird der zuvor verlassene Ordner wieder ausgewählt, soweit er noch vorhanden ist.
+Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgehen wird der zuvor verlassene Ordner wieder ausgewählt, soweit er noch vorhanden ist. Wenn ein Zielordner wegen fehlender Leserechte nicht geöffnet werden kann, fragt Lumen automatisch einmal nach dem sudo-Passwort. Nach erfolgreicher Authentifizierung bleibt der privilegierte Zugriff für die restliche Programmsitzung aktiv; das sudo-Ticket wird im Hintergrund erneuert.
 
 ## Finden und Anzeigen
 
