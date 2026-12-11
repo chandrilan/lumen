@@ -159,6 +159,40 @@ impl Terminal {
         });
     }
 
+    /// Aktiviert eine sitzungsweite sudo-Ticket-Erneuerung, ohne das TUI-Terminal
+    /// während der Passwortabfrage im Raw-Mode oder Alternate-Screen zu belassen.
+    pub fn authenticate_sudo(&mut self) -> io::Result<()> {
+        terminal::disable_raw_mode()?;
+        if let Err(error) = execute!(
+            self.stdout,
+            ResetColor,
+            EnableLineWrap,
+            Show,
+            LeaveAlternateScreen
+        ) {
+            let _ = terminal::enable_raw_mode();
+            return Err(error);
+        }
+        let authentication = Command::new("sudo").arg("-v").status();
+        let screen_restore = execute!(
+            self.stdout,
+            EnterAlternateScreen,
+            Hide,
+            DisableLineWrap,
+            ResetColor
+        );
+        let raw_restore = terminal::enable_raw_mode();
+        match (authentication, screen_restore.and(raw_restore)) {
+            (Ok(status), Ok(())) if status.success() => {
+                self.start_sudo_keepalive();
+                Ok(())
+            }
+            (Ok(_), Ok(())) => Err(io::Error::other("sudo-Authentifizierung abgebrochen")),
+            (Err(error), Ok(())) => Err(error),
+            (_, Err(error)) => Err(error),
+        }
+    }
+
     pub fn run_nano(&mut self, path: &Path, elevated: bool) -> io::Result<()> {
         terminal::disable_raw_mode()?;
         if let Err(error) = execute!(
