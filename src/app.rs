@@ -14,6 +14,7 @@ use crate::preview::Preview;
 pub enum Action {
     Continue,
     Edit(PathBuf),
+    View(PathBuf),
     EditAsRoot(PathBuf),
     Authenticate,
     Quit,
@@ -673,7 +674,9 @@ impl App {
             self.mount_archive(path);
             Action::Continue
         } else if is_text_file(&path) {
-            if needs_elevation(&path) {
+            if self.in_archive_mount(&path) {
+                Action::View(path)
+            } else if needs_elevation(&path) {
                 Action::EditAsRoot(path)
             } else {
                 Action::Edit(path)
