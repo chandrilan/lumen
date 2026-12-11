@@ -697,7 +697,10 @@ impl App {
     }
 
     pub fn privilege_error(&mut self, error: &io::Error) {
-        self.fail(format!("Admin-Sitzung nicht aktiviert: {}", fs_ops::describe(error)));
+        self.fail(format!(
+            "Admin-Sitzung nicht aktiviert: {}",
+            fs_ops::describe(error)
+        ));
     }
 
     pub fn refresh_after_external(&mut self) {
