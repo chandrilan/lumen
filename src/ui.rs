@@ -682,7 +682,8 @@ fn draw_help(buf: &mut Buffer) {
     draw_box(buf, rect, "Tastenkürzel", true);
 
     let inner = rect.inner();
-    for (row, (key, label)) in LINES.iter().take(inner.h).enumerate() {
+    let content_rows = inner.h.saturating_sub(1);
+    for (row, (key, label)) in LINES.iter().take(LINES.len().saturating_sub(1)).take(content_rows).enumerate() {
         let y = inner.y + row;
         if label.is_empty() {
             buf.put_str(
@@ -700,6 +701,17 @@ fn draw_help(buf: &mut Buffer) {
                 label,
                 Style::new(SUBTEXT0, BASE),
                 inner.w.saturating_sub(20),
+            );
+        }
+    }
+    if inner.h > 0 {
+        if let Some((_, footer)) = LINES.last() {
+            buf.put_str(
+                inner.x + 1,
+                inner.y + inner.h - 1,
+                footer,
+                Style::new(MAUVE, BASE),
+                inner.w.saturating_sub(2),
             );
         }
     }
