@@ -170,9 +170,9 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
             let limit = args.get(2).and_then(|value| value.to_str())
                 .and_then(|value| value.parse::<u64>().ok()).unwrap_or(65_536);
             let metadata = fs::metadata(file_path)?;
-            let mut file = File::open(file_path)?;
+            let file = File::open(file_path)?;
             let mut bytes = Vec::new();
-            file.by_ref().take(limit).read_to_end(&mut bytes)?;
+            file.take(limit).read_to_end(&mut bytes)?;
             let stdout = io::stdout();
             let mut output = stdout.lock();
             output.write_all(&metadata.len().to_le_bytes())?;
@@ -960,9 +960,9 @@ pub fn validate_name(name: &str) -> Result<(), String> {
 pub fn read_file_prefix(path: &Path, max_bytes: u64) -> io::Result<(u64, Vec<u8>)> {
     let read_local = || -> io::Result<(u64, Vec<u8>)> {
         let metadata = fs::metadata(path)?;
-        let mut file = File::open(path)?;
+        let file = File::open(path)?;
         let mut bytes = Vec::new();
-        file.by_ref().take(max_bytes).read_to_end(&mut bytes)?;
+        file.take(max_bytes).read_to_end(&mut bytes)?;
         Ok((metadata.len(), bytes))
     };
     match read_local() {
