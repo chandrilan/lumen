@@ -151,5 +151,4 @@ mod tests {
         assert_eq!(truncate(&format!("{family}x"), 2), "…");
         assert_eq!(truncate(&format!("{family}x"), 3), format!("{family}…"));
     }
-
 }

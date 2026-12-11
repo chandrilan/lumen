@@ -400,6 +400,4 @@ mod tests {
         assert_eq!(used, 2);
         assert_eq!(buf.text_at(0), format!("{family}  "));
     }
-
-
 }
