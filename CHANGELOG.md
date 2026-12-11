@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## [Unreleased]
+
+### Vorschau
+- Binärdateien erhalten eine begrenzte Hexdump-Vorschau mit Offset-, Hex- und ASCII-Spalte.
+
+
 Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog; Versionierung folgt Semantic Versioning.
 
 ## [1.2.0] – 2026-12-11
