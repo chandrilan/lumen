@@ -133,10 +133,8 @@ fn decode_entries(output: &[u8]) -> Vec<Entry> {
 
 /// Überträgt neu erzeugte Objekte vom sudo-Prozess zurück an den aufrufenden Benutzer.
 fn chown_to_invoker(path: &Path, recursive: bool) -> io::Result<()> {
-    let (Some(uid), Some(gid)) = (
-        std::env::var_os("SUDO_UID"),
-        std::env::var_os("SUDO_GID"),
-    ) else {
+    let (Some(uid), Some(gid)) = (std::env::var_os("SUDO_UID"), std::env::var_os("SUDO_GID"))
+    else {
         return Ok(());
     };
     let owner = format!("{}:{}", uid.to_string_lossy(), gid.to_string_lossy());
@@ -706,11 +704,7 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-fn extract_archive_contents(
-    path: &Path,
-    destination: &Path,
-    kind: ArchiveKind,
-) -> io::Result<()> {
+fn extract_archive_contents(path: &Path, destination: &Path, kind: ArchiveKind) -> io::Result<()> {
     let output = match kind {
         ArchiveKind::Tar => Command::new("tar")
             .arg("--extract")
