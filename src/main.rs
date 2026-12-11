@@ -1,4 +1,4 @@
-//! lumen – ein moderner Terminal-Dateimanager für Linux, nur mit der Standardbibliothek.
+//! lumen – ein moderner Terminal-Dateimanager für Linux.
 
 mod app;
 mod fs_ops;
@@ -23,8 +23,8 @@ use app::{Action, App};
 use render::Screen;
 use term::Terminal;
 
-/// So lange wartet die Schleife auf Eingabe, bevor sie die Fenstergröße prüft
-/// und ein einzelnes ESC als Escape-Taste wertet.
+/// Eingabeintervall der Event-Schleife; in jedem Durchlauf wird auch die
+/// Terminalgröße aktualisiert.
 const POLL_MS: i32 = 50;
 
 const USAGE: &str = "\
