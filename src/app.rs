@@ -470,7 +470,9 @@ impl App {
     }
 
     fn next_tab(&mut self) {
-        if self.tabs.len() < 2 { return; }
+        if self.tabs.len() < 2 {
+            return;
+        }
         self.active_tab = (self.active_tab + 1) % self.tabs.len();
         let path = self.tabs[self.active_tab].clone();
         self.change_dir(path, None);
