@@ -232,6 +232,14 @@ pub fn count_label(count: usize) -> String {
     }
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        for (mount, _) in &self.archive_mounts {
+            let _ = fs_ops::make_archive_mount_writable(&mount.root);
+        }
+    }
+}
+
 impl App {
     pub fn new(start: &Path) -> io::Result<Self> {
         let cwd = start.canonicalize()?;
