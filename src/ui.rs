@@ -488,13 +488,18 @@ fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
     if app.show_hidden {
         segments.push("versteckte an".to_owned());
     }
+    if app.stats_enabled {
+        segments.push("Ordnerstatistik an".to_owned());
+    }
     if !segments.is_empty() {
         let line = segments.join("  ·  ");
         right -= right_aligned(buf, right, y, &line, Style::new(MAUVE, MANTLE)) + 2;
     }
 
     let Some(entry) = app.current() else { return };
-    let detail = if entry.is_dir && !entry.is_symlink {
+    let detail = if entry.is_dir && !entry.is_symlink && !app.stats_enabled {
+        "Ordnerstatistik aus".to_owned()
+    } else if entry.is_dir && !entry.is_symlink {
         entry.directory_items.map_or_else(
             || "Größe/Anzahl nicht vollständig lesbar".to_owned(),
             |count| {
