@@ -121,14 +121,14 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
                     }
                     Action::Edit(path) => {
                         if let Err(error) = term.run_nano(&path, false) {
-                            app.privilege_error(&error);
+                            app.external_error(&error);
                         }
                         screen.invalidate();
                         app.refresh_after_external();
                     }
                     Action::View(path) => {
                         if let Err(error) = term.run_nano_view(&path) {
-                            app.privilege_error(&error);
+                            app.external_error(&error);
                         }
                         screen.invalidate();
                         app.refresh_after_external();
