@@ -452,6 +452,12 @@ fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
             ));
         }
         validate_archive_member(Path::new(line))?;
+        if entries.len() >= 100_000 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Archiv enthält mehr als 100.000 Einträge",
+            ));
+        }
         if !seen.insert(line.trim_end_matches('/').to_owned()) {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
