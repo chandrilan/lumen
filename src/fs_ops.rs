@@ -343,14 +343,14 @@ fn cleanup_partial(path: &Path) {
         let _ = fs::remove_file(path);
         return;
     }
+    let mut permissions = meta.permissions();
+    permissions.set_mode(permissions.mode() | 0o700);
+    let _ = fs::set_permissions(path, permissions);
     if let Ok(entries) = fs::read_dir(path) {
         for entry in entries.flatten() {
             cleanup_partial(&entry.path());
         }
     }
-    let mut permissions = meta.permissions();
-    permissions.set_mode(permissions.mode() | 0o700);
-    let _ = fs::set_permissions(path, permissions);
     let _ = fs::remove_dir(path);
 }
 
