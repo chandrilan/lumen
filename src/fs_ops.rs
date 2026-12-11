@@ -335,6 +335,12 @@ pub fn search_content(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
             }
         }
     }
+    if inaccessible_subdirectory && admin_session_active() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "Unterverzeichnis benötigt erhöhte Leserechte",
+        ));
+    }
     entries.sort_by(compare_entries);
     Ok(entries)
 }
@@ -798,6 +804,7 @@ fn read_dir_impl(
     include_directory_stats: bool,
 ) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
+    let mut inaccessible_subdirectory = false;
     for item in fs::read_dir(path)? {
         // Einzelne unlesbare Einträge werden übersprungen, nicht das ganze Verzeichnis.
         let Ok(item) = item else { continue };
@@ -811,6 +818,10 @@ fn read_dir_impl(
                     Ok((bytes, count)) => {
                         entry.size = bytes;
                         entry.directory_items = Some(count);
+                    }
+                    Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                        inaccessible_subdirectory = true;
+                        entry.size = 0;
                     }
                     Err(_) => entry.size = 0,
                 }
