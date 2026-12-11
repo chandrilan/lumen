@@ -282,15 +282,19 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     );
     let pill = Style::new(CRUST, BLUE).bold();
     let used = buf.put_str(1, 0, " lumen ", pill, width);
+    let tab_label = format!(" {}:{} ", app.active_tab + 1, app.tabs.len());
+    let tab_x = used + 1;
+    let tab_style = Style::new(CRUST, SURFACE1).bold();
+    let after_tab = buf.put_str(tab_x, 0, &tab_label, tab_style, width.saturating_sub(tab_x));
 
     let mut right = width;
     if !app.filter.is_empty() {
         let label = format!(" / {} ", truncate(&app.filter, 20));
         right -= right_aligned(buf, right, 0, &label, Style::new(CRUST, YELLOW).bold()) + 1;
     }
-    let room = right.saturating_sub(used + 4);
+    let room = right.saturating_sub(after_tab + 2);
     let path = truncate_start(&tilde(&app.cwd, app.home.as_ref()), room);
-    buf.put_str(used + 3, 0, &path, Style::new(TEXT, MANTLE).bold(), room);
+    buf.put_str(after_tab + 1, 0, &path, Style::new(TEXT, MANTLE).bold(), room);
 }
 
 fn draw_parent(app: &App, buf: &mut Buffer, rect: Rect) {
@@ -572,7 +576,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 28] = [
+    const LINES: [(&str, &str); 30] = [
         ("Navigation", ""),
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
@@ -580,6 +584,8 @@ fn draw_help(buf: &mut Buffer) {
         ("g G  Home End", "Anfang / Ende"),
         ("PgUp PgDn", "Seitenweise"),
         ("~", "Home-Ordner"),
+        ("Ctrl-T / Tab", "Neuen Tab / nächsten Tab"),
+        ("Ctrl-W", "Tab schließen"),
         ("f", "Favorit hinzufügen/entfernen"),
         ("F", "Nächsten Favoriten öffnen"),
         (":", "Pfad direkt öffnen"),
