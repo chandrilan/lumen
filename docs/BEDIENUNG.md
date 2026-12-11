@@ -1,0 +1,83 @@
+# Lumen bedienen
+
+Lumen ist auf direkte Bedienung ausgelegt: Die Dateiliste ist der Mittelpunkt, die Vorschau liefert Kontext, und die wichtigsten Aktionen sind mit einer Taste erreichbar.
+
+## Oberfläche
+
+- **Kopfzeile:** aktueller Pfad und aktiver Filter.
+- **Linker Bereich (breite Terminals):** Einordnung des aktuellen Ordners im übergeordneten Verzeichnis.
+- **Mitte:** Einträge des aktuellen Ordners. Ordner stehen zuerst; danach folgt natürliche Sortierung.
+- **Rechter Bereich:** Vorschau des markierten Eintrags.
+- **Statuszeile:** Anzahl/Status und Meldungen zu Aktionen.
+- **Eingabezeile:** Filter, neuer Name oder Umbenennung.
+
+Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals bleibt die Dateiliste im Fokus und die Vorschau wird ausgeblendet. Für die vollständige Oberfläche sind mindestens 90 Spalten sinnvoll; Truecolor und eine gut lesbare Monospace-Schrift werden empfohlen.
+
+## Navigation
+
+| Taste | Ergebnis |
+| --- | --- |
+| \`↑\` / \`k\`, \`↓\` / \`j\` | Auswahl bewegen |
+| \`←\` / \`h\` / \`Backspace\` | Eine Ebene nach oben |
+| \`→\` / \`l\` / \`Enter\` | Ordner betreten oder Datei mit Standardanwendung öffnen |
+| \`g\` / \`Home\`, \`G\` / \`End\` | Zum ersten / letzten Eintrag |
+| \`PgUp\`, \`PgDn\` | Eine Seite bewegen |
+| \`Ctrl-U\`, \`Ctrl-D\` | Eine halbe Seite bewegen |
+| \`~\` | Zum Home-Verzeichnis |
+| \`R\` / \`F5\` | Aktuellen Ordner neu einlesen |
+| \`q\` / \`Ctrl-C\` | Lumen beenden |
+
+Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgehen wird der zuvor verlassene Ordner wieder ausgewählt, soweit er noch vorhanden ist.
+
+## Finden und Anzeigen
+
+- \`/\` öffnet den Live-Filter. Während der Eingabe wird die Liste sofort eingegrenzt.
+- \`Enter\` übernimmt den Filter; \`Esc\` löscht einen aktiven Filter.
+- \`.\` schaltet versteckte Einträge (Dateinamen mit führendem Punkt) um.
+- \`R\` oder \`F5\` liest den Ordner neu ein, wenn andere Programme Dateien geändert haben.
+
+Der Filter sucht ohne Beachtung der Groß-/Kleinschreibung im angezeigten Namen. Er ist kein rekursiver Volltext- oder Dateiinhaltsindex.
+
+## Mehrfachauswahl und Dateioperationen
+
+1. Mit \`Space\` den aktuellen Eintrag markieren. Die Auswahl springt anschließend zum nächsten Eintrag.
+2. Mit \`a\` alle aktuell sichtbaren Einträge markieren oder – wenn sie bereits alle markiert sind – die Markierung aufheben.
+3. \`y\` kopiert die markierten Einträge (oder den aktuellen Eintrag, wenn nichts markiert ist) in die interne Zwischenablage.
+4. \`x\` schneidet die Ziele aus.
+5. In den Zielordner navigieren und \`p\` drücken.
+
+Kopien mit Namenskonflikt erhalten einen eindeutigen Namen wie \`report (copy).pdf\`. Bestehende Ziele werden nicht überschrieben. Bei einem fehlgeschlagenen Ausschneide-/Einfügevorgang bleiben nicht verschobene Elemente in der Zwischenablage.
+
+## Erstellen und Umbenennen
+
+- \`n\`: neue leere Datei erstellen.
+- \`N\`: neuen Ordner erstellen.
+- \`r\` oder \`F2\`: aktuellen Eintrag umbenennen.
+- Mit \`Enter\` bestätigen. Mit \`Esc\` den Dialog verlassen.
+
+Namen müssen einzelne Dateisystemkomponenten sein. Leere Namen, \`/\`, \`.\` und \`..\` sind nicht zulässig. Ein vorhandener Eintrag wird beim Umbenennen nicht überschrieben.
+
+## Löschen
+
+- \`d\` oder \`Delete\`: in den Papierkorb verschieben.
+- \`D\`: endgültig löschen.
+
+Beide Varianten verlangen eine Bestätigung mit \`y\` oder \`j\`. Eine andere Taste bricht die Aktion ab. Endgültiges Löschen ist nicht rückgängig zu machen. Für den Papierkorb wird das Programm \`gio\` benötigt; ohne GIO wird ein verständlicher Fehler angezeigt.
+
+## Vorschau und Öffnen
+
+Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vorschauen sind auf 300 Einträge begrenzt. Dateien mit Nullbytes gelten als binär. Spezialdateien wie FIFOs und Geräte werden nicht als Text gelesen, damit die Oberfläche nicht blockiert.
+
+\`Enter\` auf einer regulären Datei startet \`xdg-open\`. Lumen bettet keine interaktiven Terminaleditoren ein. Falls du beispielsweise einen Editor im Terminal nutzen möchtest, starte ihn in einem separaten Terminal oder öffne die Datei mit einer passenden Desktop-Anwendung.
+
+## Zwischenablage und Abbruch
+
+\`Esc\` im Normalmodus hebt nacheinander einen aktiven Filter, Markierungen und schließlich die Zwischenablage auf. In einem Eingabedialog beendet \`Esc\` die Eingabe; bei einer Bestätigungsabfrage bricht jede Taste außer \`y\`/\`j\` ab.
+
+## Praktische Hinweise
+
+- Mit \`lumen /pfad/zum/ordner\` direkt am gewünschten Ort starten.
+- Für große Verzeichnisse ist der interne Filter schneller als manuelles Scrollen.
+- Bei externen Änderungen \`F5\` verwenden.
+- Für wichtige Daten den Papierkorb statt des endgültigen Löschens bevorzugen.
+- Dateisystemoperationen laufen mit deinen normalen Benutzerrechten. Lumen benötigt kein \`sudo\`.
