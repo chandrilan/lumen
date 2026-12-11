@@ -45,6 +45,7 @@ impl Preview {
 
     /// Lädt die Vorschau für `path`. Nur reguläre Dateien werden geöffnet
     /// (ein Lesen von FIFOs oder Geräten würde blockieren).
+    #[cfg(test)]
     pub fn load(path: &Path, show_hidden: bool) -> Self {
         let meta = match fs::metadata(path) {
             Ok(meta) => meta,
