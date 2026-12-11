@@ -542,6 +542,7 @@ impl App {
         };
         let (paths, cut) = (clipboard.paths.clone(), clipboard.cut);
         let (mut done, mut last, mut first_error) = (0, None, None);
+        let mut remaining = Vec::new();
         for src in &paths {
             let Some(name) = src.file_name() else {
                 continue;
@@ -562,6 +563,7 @@ impl App {
                     last = dest.file_name().map(|n| n.to_string_lossy().into_owned());
                 }
                 Err(error) => {
+                    remaining.push(src.clone());
                     first_error.get_or_insert_with(|| {
                         format!("{}: {}", file_label(src), fs_ops::describe(&error))
                     });
@@ -569,7 +571,11 @@ impl App {
             }
         }
         if cut {
-            self.clipboard = None;
+            if remaining.is_empty() {
+                self.clipboard = None;
+            } else if let Some(clipboard) = self.clipboard.as_mut() {
+                clipboard.paths = remaining;
+            }
         }
         self.filter.clear();
         self.reload(last);
@@ -938,4 +944,21 @@ mod tests {
         assert!(app.clipboard.is_none());
         Ok(())
     }
+
+    #[test]
+    fn failed_cut_paste_keeps_unmoved_items_in_clipboard() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char('x')]);
+        fs::remove_file(tmp.path().join("alpha.txt"))?;
+        press(&mut app, &[Key::Char('p')]);
+
+        let clipboard = app.clipboard.as_ref().ok_or_else(|| {
+            io::Error::other("Fehlgeschlagener Verschiebevorgang verlor die Zwischenablage")
+        })?;
+        assert_eq!(clipboard.paths, [tmp.path().join("alpha.txt")]);
+        assert!(clipboard.cut);
+        Ok(())
+    }
+
+
 }
