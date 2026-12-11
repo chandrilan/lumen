@@ -24,6 +24,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
 - **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
+- **Archive:** TAR- und ZIP-Inhalte direkt in der Vorschau ansehen, ohne sie zu entpacken; Archive in den aktuellen Ordner entpacken oder aus markierten Einträgen erstellen.
 - **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
 - **Schlank:** Rust-Binary, keine Runtime, keine Netzwerkverbindung und kein Hintergrunddienst.
 
@@ -38,6 +39,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - `ripgrep` (`rg`, optional) für die rekursive Inhaltssuche
 - `xdg-open` für das Öffnen mit der Desktop-Standardanwendung
 - `gio` (GLib/GIO) für das Verschieben in den Papierkorb
+- `tar` sowie `unzip` und `zip` für Archivfunktionen (je nach Format)
 
 ### Aus dem Quellcode
 
@@ -88,6 +90,8 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `~` | Home-Verzeichnis |
 | `f` / `F` | Verzeichnis als Favorit speichern/entfernen; nächsten Favoriten öffnen |
 | `s` | Sortierung nach Name / Größe / Änderungszeit wechseln |
+| `e` | Ausgewähltes TAR-/ZIP-Archiv in den aktuellen Ordner entpacken (überschreibt nichts) |
+| `z` | Ausgewählte Einträge als neues TAR-/ZIP-Archiv erstellen |
 | `:` | Absoluten oder relativen Pfad direkt öffnen |
 | `.` | Versteckte Dateien ein-/ausblenden |
 | `/` | Live-Filter starten |
