@@ -1680,7 +1680,10 @@ fn is_permission_failure(error: &io::Error) -> bool {
 
 pub fn trash(path: &Path) -> io::Result<()> {
     match trash_local(path) {
-        Err(error) if admin_session_active() && is_permission_failure(&error) => {
+        Err(error)
+            if admin_session_active()
+                && (error.kind() == ErrorKind::NotFound || is_permission_failure(&error)) =>
+        {
             let data_home = user_data_home()?;
             ensure_trash_directories(&data_home)?;
             helper_unit("trash", &[path.as_os_str(), data_home.as_os_str()])
