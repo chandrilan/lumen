@@ -1825,8 +1825,8 @@ mod tests {
             .output()?;
         assert!(append.status.success());
 
-        let error = list_archive(&archive)
-            .expect_err("doppelte Archivpfade müssen abgewiesen werden");
+        let error =
+            list_archive(&archive).expect_err("doppelte Archivpfade müssen abgewiesen werden");
         assert_eq!(error.kind(), ErrorKind::InvalidData);
         Ok(())
     }
