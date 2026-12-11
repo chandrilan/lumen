@@ -357,7 +357,13 @@ fn draw_main(app: &App, buf: &mut Buffer, rect: Rect, now: SystemTime) {
             let size = if entry.is_dir && !entry.is_symlink {
                 entry.directory_items.map_or_else(
                     || "–".to_owned(),
-                    |count| format!("{}·{}", fs_ops::human_size(entry.size), compact_count(count)),
+                    |count| {
+                        format!(
+                            "{}·{}",
+                            fs_ops::human_size(entry.size),
+                            compact_count(count)
+                        )
+                    },
                 )
             } else {
                 fs_ops::human_size(entry.size)
@@ -477,7 +483,13 @@ fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
     let detail = if entry.is_dir && !entry.is_symlink {
         entry.directory_items.map_or_else(
             || "Größe/Anzahl nicht vollständig lesbar".to_owned(),
-            |count| format!("{} · {}", fs_ops::human_size(entry.size), count_label(count)),
+            |count| {
+                format!(
+                    "{} · {}",
+                    fs_ops::human_size(entry.size),
+                    count_label(count)
+                )
+            },
         )
     } else {
         match &app.preview {
