@@ -1797,6 +1797,41 @@ mod tests {
     }
 
     #[test]
+    fn archive_listing_rejects_duplicate_member_paths() -> io::Result<()> {
+        if Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let source = tmp.path().join("source");
+        fs::create_dir(&source)?;
+        fs::write(source.join("duplicate.txt"), "same")?;
+        let archive = tmp.path().join("duplicate.tar");
+        let create = Command::new("tar")
+            .arg("-cf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg("--")
+            .arg("duplicate.txt")
+            .output()?;
+        assert!(create.status.success());
+        let append = Command::new("tar")
+            .arg("-rf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg("--")
+            .arg("duplicate.txt")
+            .output()?;
+        assert!(append.status.success());
+
+        let error = list_archive(&archive)
+            .expect_err("doppelte Archivpfade müssen abgewiesen werden");
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        Ok(())
+    }
+
+    #[test]
     fn zip_archive_extracts_after_type_and_size_validation() -> io::Result<()> {
         if Command::new("zip").arg("-v").output().is_err()
             || Command::new("unzip").arg("-v").output().is_err()
