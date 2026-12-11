@@ -653,6 +653,7 @@ impl App {
             Key::Enter => return self.open_current(),
             Key::Char('e') => self.extract_current_archive(),
             Key::Char('z') => self.start_archive_create(),
+            Key::Char('A') => self.add_selected_to_archive(),
             Key::Char('~') => self.go_home(),
             Key::Char('f') => self.toggle_favorite(),
             Key::Char('F') => self.next_favorite(),
@@ -807,6 +808,39 @@ impl App {
             Err(error) => self.fail(format!(
                 "{}: {}",
                 file_label(&path),
+                fs_ops::describe(&error)
+            )),
+        }
+    }
+
+
+    fn add_selected_to_archive(&mut self) {
+        let targets = self.targets();
+        let archives: Vec<PathBuf> = targets
+            .iter()
+            .filter(|path| fs_ops::archive_kind(path).is_some())
+            .cloned()
+            .collect();
+        if archives.len() != 1 {
+            return self.fail("Markiere genau ein Archiv und die hinzuzufügenden Einträge");
+        }
+        let archive = archives[0].clone();
+        let sources: Vec<PathBuf> = targets
+            .into_iter()
+            .filter(|path| path != &archive && path.parent() == Some(self.cwd.as_path()))
+            .collect();
+        if sources.is_empty() {
+            return self.fail("Keine zusätzlichen Einträge markiert");
+        }
+        match fs_ops::add_to_archive(&archive, &self.cwd, &sources) {
+            Ok(()) => {
+                self.marks.clear();
+                self.reload(Some(file_label(&archive)));
+                self.info(format!("Einträge zum Archiv hinzugefügt: {}", file_label(&archive)));
+            }
+            Err(error) => self.fail(format!(
+                "{}: {}",
+                file_label(&archive),
                 fs_ops::describe(&error)
             )),
         }
