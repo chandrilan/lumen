@@ -307,13 +307,7 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     let path_x = tab_x + after_tab + 1;
     let room = right.saturating_sub(path_x + 1);
     let path = truncate_start(&tilde(&app.cwd, app.home.as_ref()), room);
-    buf.put_str(
-        path_x,
-        0,
-        &path,
-        Style::new(TEXT, MANTLE).bold(),
-        room,
-    );
+    buf.put_str(path_x, 0, &path, Style::new(TEXT, MANTLE).bold(), room);
 }
 
 fn draw_parent(app: &App, buf: &mut Buffer, rect: Rect) {
@@ -626,7 +620,10 @@ fn draw_help(buf: &mut Buffer) {
         ("g G  Home End", "Anfang / Ende"),
         ("PgUp PgDn", "Seitenweise"),
         ("~  :", "Home-Ordner / Pfad direkt öffnen"),
-        ("Ctrl-T / Tab / Ctrl-W", "Tabs öffnen / wechseln / schließen"),
+        (
+            "Ctrl-T / Tab / Ctrl-W",
+            "Tabs öffnen / wechseln / schließen",
+        ),
         ("f / F", "Favorit setzen / nächsten Favoriten öffnen"),
         ("Ansicht", ""),
         (".  /", "Versteckte Dateien / Namensfilter"),
