@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::iter::Peekable;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -257,6 +257,7 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
         }
         "move" => move_path(path(0)?, path(1)?),
         "remove" => remove_path(path(0)?),
+        "trash" => trash_as_invoker(path(0)?, path(1)?),
         "extract" => extract_archive_as_invoker(path(0)?, path(1)?),
         "archive-create" => {
             let destination = path(0)?;
@@ -1493,7 +1494,149 @@ fn remove_path_local(path: &Path) -> io::Result<()> {
 }
 
 /// Verschiebt in den Papierkorb (über `gio trash`, auf Fedora in `glib2` enthalten).
-pub fn trash(path: &Path) -> io::Result<()> {
+fn user_data_home() -> io::Result<PathBuf> {
+    if let Some(path) = std::env::var_os("XDG_DATA_HOME") {
+        let path = PathBuf::from(path);
+        if path.is_absolute() {
+            return Ok(path);
+        }
+    }
+    let home = std::env::var_os("HOME")
+        .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "HOME ist nicht gesetzt"))?;
+    Ok(PathBuf::from(home).join(".local/share"))
+}
+
+fn ensure_real_directory(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
+        Ok(_) => Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            format!("Papierkorb-Pfad ist kein echtes Verzeichnis: {}", path.display()),
+        )),
+        Err(error) if error.kind() == ErrorKind::NotFound => fs::create_dir(path),
+        Err(error) => Err(error),
+    }
+}
+
+fn ensure_trash_directories(data_home: &Path) -> io::Result<(PathBuf, PathBuf)> {
+    fs::create_dir_all(data_home)?;
+    let data_home = fs::canonicalize(data_home)?;
+    let trash_root = data_home.join("Trash");
+    let files = trash_root.join("files");
+    let info = trash_root.join("info");
+    ensure_real_directory(&trash_root)?;
+    ensure_real_directory(&files)?;
+    ensure_real_directory(&info)?;
+    Ok((files, info))
+}
+
+fn encoded_trash_path(path: &Path) -> String {
+    let mut encoded = String::new();
+    for byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(byte) {
+            encoded.push(*byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn trash_as_invoker(path: &Path, data_home: &Path) -> io::Result<()> {
+    let (files, info) = ensure_trash_directories(data_home)?;
+    chown_to_invoker(files.parent().unwrap_or(&files), false)?;
+    chown_to_invoker(&files, false)?;
+    chown_to_invoker(&info, false)?;
+
+    let original = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let metadata = fs::symlink_metadata(&original)?;
+    let source_device = metadata.dev();
+    let trash_device = fs::metadata(&files)?.dev();
+    let base_name = original.file_name().unwrap_or_else(|| OsStr::new("item"));
+
+    let (target, info_path) = (0u32..100_000)
+        .find_map(|suffix| {
+            let mut name = base_name.to_os_string();
+            if suffix > 0 {
+                name.push(format!(".{suffix}"));
+            }
+            let mut info_name = name.clone();
+            info_name.push(".trashinfo");
+            let target = files.join(name);
+            let info_path = info.join(info_name);
+            let target_free = fs::symlink_metadata(&target)
+                .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+            let info_free = fs::symlink_metadata(&info_path)
+                .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+            (target_free && info_free).then_some((target, info_path))
+        })
+        .ok_or_else(|| io::Error::other("Kein freier Name im Papierkorb verfügbar"))?;
+
+    let date = Command::new("date")
+        .arg("+%Y-%m-%dT%H:%M:%S")
+        .output()?;
+    if !date.status.success() {
+        return Err(io::Error::other("Datum für Papierkorb-Metadaten konnte nicht ermittelt werden"));
+    }
+    let date = String::from_utf8_lossy(&date.stdout).trim().to_owned();
+    let contents = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+        encoded_trash_path(&original),
+        date
+    );
+
+    let mut temp_info = None;
+    for attempt in 0..1000 {
+        let mut name = OsString::from(".lumen-trash-");
+        name.push(std::process::id().to_string());
+        name.push("-");
+        name.push(attempt.to_string());
+        name.push(".tmp");
+        let temp_path = info.join(name);
+        match OpenOptions::new().write(true).create_new(true).open(&temp_path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()) {
+                    let _ = fs::remove_file(&temp_path);
+                    return Err(error);
+                }
+                temp_info = Some(temp_path);
+                break;
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let temp_info = temp_info.ok_or_else(|| io::Error::other("Temporäre Papierkorb-Metadaten konnten nicht angelegt werden"))?;
+
+    if let Err(error) = move_path(&original, &target) {
+        let _ = fs::remove_file(&temp_info);
+        return Err(error);
+    }
+    if source_device != trash_device {
+        if let Err(error) = chown_to_invoker(&target, true) {
+            let _ = move_path(&target, &original);
+            let _ = fs::remove_file(&temp_info);
+            return Err(error);
+        }
+    }
+    if let Err(error) = rename(&temp_info, &info_path) {
+        let _ = move_path(&target, &original);
+        let _ = fs::remove_file(&temp_info);
+        return Err(error);
+    }
+    if let Err(error) = chown_to_invoker(&info_path, false) {
+        let _ = move_path(&target, &original);
+        let _ = fs::remove_file(&info_path);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn trash_local(path: &Path) -> io::Result<()> {
     let output = Command::new("gio")
         .arg("trash")
         .arg("--")
@@ -1516,6 +1659,21 @@ pub fn trash(path: &Path) -> io::Result<()> {
         .next()
         .unwrap_or("Papierkorb nicht verfügbar");
     Err(io::Error::other(reason.to_owned()))
+}
+
+pub fn trash(path: &Path) -> io::Result<()> {
+    match trash_local(path) {
+        Err(error)
+            if admin_session_active()
+                && (error.to_string().to_ascii_lowercase().contains("permission denied")
+                    || error.to_string().to_ascii_lowercase().contains("operation not permitted")) =>
+        {
+            let data_home = user_data_home()?;
+            ensure_trash_directories(&data_home)?;
+            helper_unit("trash", &[path.as_os_str(), data_home.as_os_str()])
+        }
+        result => result,
+    }
 }
 
 /// Öffnet mit der Standardanwendung (`xdg-open`), losgelöst vom Terminal.
