@@ -1048,6 +1048,29 @@ pub fn read_file_prefix(path: &Path, max_bytes: u64) -> io::Result<(u64, Vec<u8>
     }
 }
 
+/// Entfernt Schreibrechte von regulären Dateien in einem temporären Archiv-Mount.
+/// Verzeichnisse bleiben für die sichere TempDir-Bereinigung beschreibbar.
+pub fn make_archive_files_read_only(root: &Path) -> io::Result<()> {
+    for item in fs::read_dir(root)? {
+        let path = item?.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "Symlink im temporären Archiv-Mount",
+            ));
+        }
+        if metadata.is_dir() {
+            make_archive_files_read_only(&path)?;
+        } else if metadata.is_file() {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(permissions.mode() & !0o222);
+            fs::set_permissions(path, permissions)?;
+        }
+    }
+    Ok(())
+}
+
 /// Existiert etwas an diesem Pfad? Symlinks werden nicht verfolgt.
 pub fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
