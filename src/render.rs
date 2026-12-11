@@ -398,6 +398,15 @@ mod tests {
     }
 
     #[test]
+    fn invalidation_forces_full_redraw_after_external_programs() {
+        let mut screen = Screen::new(6, 2, PLAIN);
+        let _ = screen.flush();
+        assert!(screen.flush().is_empty());
+        screen.invalidate();
+        assert!(screen.flush().contains("\x1b[2J"));
+    }
+
+    #[test]
     fn grapheme_clusters_are_written_as_one_terminal_glyph() {
         let mut buf = Buffer::new(4, 1, PLAIN);
         let family = "👨‍👩‍👧‍👦";
