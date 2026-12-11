@@ -107,7 +107,17 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
                 dirty = true;
                 match app.handle_key(key) {
                     Action::Quit => return Ok(()),
-                    Action::Continue => {}
+                    Action::Continue => {
+                        if let Some(path) = app.take_pending_navigation() {
+                            match term.authenticate_sudo() {
+                                Ok(()) => {
+                                    fs_ops::set_admin_session(true);
+                                    app.retry_navigation(path);
+                                }
+                                Err(error) => app.privilege_error(&error),
+                            }
+                        }
+                    }
                     Action::Edit(path) => {
                         if let Err(error) = term.run_nano(&path, false) {
                             eprintln!("lumen: {error}");
