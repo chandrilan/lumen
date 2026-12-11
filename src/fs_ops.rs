@@ -278,7 +278,7 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
         // TAR und zipinfo beginnen Eintragszeilen mit dem Dateityp bzw.
         // den Unix-Rechten. Reguläre Dateien beginnen mit '-' und Ordner
         // mit 'd'. Andere Typen werden bewusst nicht extrahiert.
-        if !matches!(kind, b'-' | b'd') {
+        if line.len() >= 10 && matches!(kind, b'l' | b'h' | b'b' | b'c' | b'p' | b's') {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
                 "Archiv enthält Symlinks, Hardlinks oder Spezialdateien",
