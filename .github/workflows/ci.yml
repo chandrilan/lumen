@@ -35,6 +35,11 @@ jobs:
           rust-version: "1.87"
           command: check
 
+      - name: Check installer and completion syntax
+        run: |
+          sh -n install.sh
+          bash -n completions/lumen.bash
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -46,6 +51,11 @@ jobs:
 
       - name: Build release binary
         run: cargo build --release
+
+      - name: Smoke-test CLI
+        run: |
+          test "$(target/release/lumen --version)" = "lumen 1.0.0"
+          target/release/lumen --help >/dev/null
 
       - name: Commit resolved Cargo.lock on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
