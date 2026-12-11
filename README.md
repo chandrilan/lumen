@@ -51,10 +51,10 @@ cargo install --path .
 
 ## Entwicklung
 
-Vor einem Commit sollten Formatierung, Lints und Tests ausgeführt werden:
+Vor einem Commit sollten Lizenz-/Advisory-Prüfung, Formatierung, Lints und Tests ausgeführt werden:
 
 ```sh
-cargo fmt --all -- --check
+cargo deny check\ncargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
 ```
@@ -89,10 +89,11 @@ GitHub Actions führt diese Prüfungen bei Pushes auf `main` und bei Pull Reques
 
 | Modul | Verantwortung |
 | --- | --- |
-| `term.rs` | Linux-Terminal, Raw-Mode, Fenstergröße und Eingabe |
+| `term.rs` | Terminalsteuerung und Ereignisse über Crossterm |
+| `input.rs` | Backend-unabhängiges Tastenmodell |
 | `input.rs` | Tastatur- und Escape-Sequenz-Parser |
 | `render.rs` | Zellpuffer und differenzielle Ausgabe |
-| `width.rs` | Berechnung der Anzeigebreite |
+| `width.rs` | Unicode-Zellbreiten über `unicode-width` |
 | `fs_ops.rs` | Dateisystemoperationen |
 | `preview.rs` | Datei- und Ordnervorschau |
 | `app.rs` | Anwendungszustand und Eingabelogik |
@@ -102,7 +103,7 @@ GitHub Actions führt diese Prüfungen bei Pushes auf `main` und bei Pull Reques
 ## Plattform- und Funktionsgrenzen
 
 - Lumen unterstützt derzeit ausschließlich Linux.
-- Die Unicode-Zeichenbreite wird mit einer eigenen, bewusst begrenzten Implementierung angenähert.
+- Nicht-UTF-8-Dateinamen bleiben in Dateisystemoperationen als native Linux-Pfade erhalten. Die Oberfläche zeigt für nicht darstellbare Bytes eine verlustbehaftete Ersatzdarstellung; beim unveränderten Bestätigen eines Umbenennens wird der Originalname geschützt.
 - Dateien werden über `xdg-open` gestartet. Interaktive Terminalprogramme wie `vim` sind damit nicht als eingebettete Programme nutzbar.
 - Das Beenden stellt nicht automatisch das Arbeitsverzeichnis der aufrufenden Shell um.
 
