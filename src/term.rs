@@ -115,13 +115,16 @@ impl Terminal {
 
     pub fn run_nano(&mut self, path: &Path, elevated: bool) -> io::Result<()> {
         terminal::disable_raw_mode()?;
-        execute!(
+        if let Err(error) = execute!(
             self.stdout,
             ResetColor,
             EnableLineWrap,
             Show,
             LeaveAlternateScreen
-        )?;
+        ) {
+            let _ = terminal::enable_raw_mode();
+            return Err(error);
+        }
         let result = if elevated {
             Command::new("sudo").arg("-v").status().and_then(|status| {
                 if !status.success() {
@@ -132,16 +135,15 @@ impl Terminal {
         } else {
             Command::new("nano").arg(path).status()
         };
-        let restore = (|| {
-            execute!(
-                self.stdout,
-                EnterAlternateScreen,
-                Hide,
-                DisableLineWrap,
-                ResetColor
-            )?;
-            terminal::enable_raw_mode()
-        })();
+        let screen_restore = execute!(
+            self.stdout,
+            EnterAlternateScreen,
+            Hide,
+            DisableLineWrap,
+            ResetColor
+        );
+        let raw_restore = terminal::enable_raw_mode();
+        let restore = screen_restore.and(raw_restore);
         match (result, restore) {
             (Ok(status), Ok(())) if status.success() => Ok(()),
             (Ok(status), Ok(())) => {
