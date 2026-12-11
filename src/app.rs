@@ -1239,6 +1239,47 @@ mod tests {
     }
 
     #[test]
+    fn archive_member_can_be_copied_to_filesystem_without_mutating_archive() -> io::Result<()> {
+        if std::process::Command::new("tar")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        fs::create_dir(tmp.path().join("bundle"))?;
+        fs::write(tmp.path().join("bundle/from-archive.txt"), "copy me")?;
+        let archive = tmp.path().join("bundle.tar");
+        let output = std::process::Command::new("tar")
+            .arg("-cf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("bundle")
+            .output()?;
+        assert!(output.status.success());
+
+        let mut app = App::new(tmp.path())?;
+        let index = (0..app.len())
+            .find(|&index| {
+                app.entry_at(index)
+                    .is_some_and(|entry| entry.name == "bundle.tar")
+            })
+            .ok_or_else(|| io::Error::other("Archiv fehlt"))?;
+        app.select(index);
+        press(&mut app, &[Key::Enter, Key::Enter]);
+        assert_eq!(names(&app), ["from-archive.txt"]);
+        press(&mut app, &[Key::Char('y'), Key::Left, Key::Left, Key::Char('p')]);
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("from-archive.txt"))?,
+            "copy me"
+        );
+        assert!(archive.exists());
+        Ok(())
+    }
+
+    #[test]
     fn archive_mount_rejects_mutating_operations() -> io::Result<()> {
         if std::process::Command::new("tar")
             .arg("--version")
