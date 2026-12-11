@@ -683,7 +683,12 @@ fn draw_help(buf: &mut Buffer) {
 
     let inner = rect.inner();
     let content_rows = inner.h.saturating_sub(1);
-    for (row, (key, label)) in LINES.iter().take(LINES.len().saturating_sub(1)).take(content_rows).enumerate() {
+    for (row, (key, label)) in LINES
+        .iter()
+        .take(LINES.len().saturating_sub(1))
+        .take(content_rows)
+        .enumerate()
+    {
         let y = inner.y + row;
         if label.is_empty() {
             buf.put_str(
