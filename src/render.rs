@@ -251,6 +251,11 @@ impl Screen {
         *self = Self::new(width, height, style);
     }
 
+    /// Erzwingt nach externer Terminalnutzung ein vollständiges Neuzeichnen.
+    pub fn invalidate(&mut self) {
+        self.force = true;
+    }
+
     /// Der Puffer, in den der nächste Frame gezeichnet wird.
     pub fn back_mut(&mut self) -> &mut Buffer {
         &mut self.back
