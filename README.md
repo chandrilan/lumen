@@ -1,118 +1,126 @@
-# lumen
+<div align="center">
 
-Ein schlanker, moderner Terminal-Dateimanager für Linux – geschrieben in Rust mit sorgfältig ausgewählten, etablierten Crates. Lumen bietet eine dreispaltige Dateiansicht mit Vorschau, schnelle Navigation und grundlegende Dateioperationen direkt im Terminal.
+# L U M E N
 
-> **Status:** frühe Entwicklung (Version 0.1.0). Verhalten und Tastenkürzel können sich noch ändern.
+**Ein schneller, fokussierter Dateimanager für das Terminal.**
 
-## Funktionen
+Linux · Rust · GPL-3.0-or-later
 
-- Drei Bereiche: übergeordneter Ordner, aktueller Ordner und Vorschau
-- Text- und Ordnervorschau; Binärdateien werden erkannt
-- Natürliche Sortierung (z. B. `file2` vor `file10`), Ordner zuerst
-- Dateigröße, Änderungsalter, Rechte und Typkennzeichnung
-- Mehrfachauswahl sowie Kopieren, Ausschneiden und Einfügen
-- Papierkorb über `gio trash` und endgültiges Löschen mit Bestätigung
-- Umbenennen sowie neue Dateien und Ordner anlegen
-- Live-Filter und Anzeige versteckter Dateien
-- Öffnen mit der Standardanwendung über `xdg-open`
-- Anpassung an die Terminalgröße und flackerarmes Diff-Rendering
+[Installation](#schnellstart) · [Bedienung](docs/BEDIENUNG.md) · [Tastenkürzel](#tastenkürzel) · [Sicherheit](#sicherheit) · [Entwicklung](CONTRIBUTING.md)
 
-## Voraussetzungen
+</div>
 
-- Linux
-- Rust **1.87 oder neuer** (Edition 2024)
-- Ein ANSI-kompatibles Terminal; Truecolor wird empfohlen
-- `xdg-open` zum Öffnen von Dateien mit der Standardanwendung
-- `gio` für die Papierkorb-Funktion (unter Fedora Bestandteil des Pakets `glib2`)
+---
 
-Rust-Abhängigkeiten werden bewusst ausgewählt und auf Wartbarkeit, Sicherheit und Lizenzkompatibilität geprüft. Crossterm übernimmt Terminalsteuerung und Eingabeereignisse, rustix stellt atomare Linux-Dateisystemoperationen bereit, unicode-width und unicode-segmentation behandeln Unicode-Zellbreiten und Grapheme. tempfile isoliert Dateisystemtests. cargo-deny prüft Lizenzmetadaten und bekannte Sicherheitswarnungen. Die genannten Systemprogramme werden nur für die jeweiligen Integrationen benötigt.
+Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers ins Terminal: links der Kontext, in der Mitte die Dateiliste, rechts die Vorschau. Die Oberfläche bleibt auch bei schmalen Terminals sinnvoll nutzbar und zeichnet nur geänderte Zellen neu.
 
-## Bauen und starten
+> **Release-Linie:** 1.0.0 · Linux-only · Rust 1.87+
+
+## Auf einen Blick
+
+- **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel und Sprung ins Home-Verzeichnis.
+- **Schneller Überblick:** Ordner zuerst, natürliche Sortierung, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status.
+- **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
+- **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
+- **Schnelles Finden:** Live-Filter und Anzeige versteckter Dateien.
+- **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
+- **Schlank:** Rust-Binary, keine Runtime, keine Netzwerkverbindung und kein Hintergrunddienst.
+
+## Schnellstart
+
+### Voraussetzungen
+
+- Linux (glibc-basierte Distribution empfohlen)
+- Ein interaktives ANSI-Terminal; Truecolor wird empfohlen
+- Rust **1.87 oder neuer**, wenn aus dem Quellcode gebaut wird
+- `xdg-open` für das Öffnen mit der Desktop-Standardanwendung
+- `gio` (GLib/GIO) für das Verschieben in den Papierkorb
+
+### Aus dem Quellcode
 
 ```sh
 git clone https://github.com/f-logging2030/lumen.git
 cd lumen
-
-cargo build --release
+cargo build --release --locked
 ./target/release/lumen
 ```
 
-Optional kann ein Startverzeichnis übergeben werden:
+Ein Startverzeichnis kann direkt übergeben werden:
 
 ```sh
-./target/release/lumen ~/Downloads
+lumen ~/Downloads
 ```
 
-Lokale Installation:
+Lokale Installation mit Cargo:
 
 ```sh
-cargo install --path .
+cargo install --locked --path .
 ```
 
-## Entwicklung
+### Vorgefertigtes Release
 
-Vor einem Commit sollten Lizenz-/Advisory-Prüfung, Formatierung, Lints und Tests ausgeführt werden:
+Für veröffentlichte Linux-x86_64-Releases steht ein Installationsskript bereit:
 
 ```sh
-cargo deny check
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all-targets
+curl -fsSL https://raw.githubusercontent.com/f-logging2030/lumen/main/install.sh | sh
 ```
 
-GitHub Actions führt diese Prüfungen bei Pushes auf `main` und bei Pull Requests automatisch aus.
+Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und installiert das Binary nach `~/.local/bin`. Stelle sicher, dass dieses Verzeichnis in `PATH` liegt. Alternativ kann das Skript mit `PREFIX=/usr/local` und entsprechenden Schreibrechten ausgeführt werden.
+
+> Prüfe Skripte vor dem Ausführen, wenn du keine Remote-Skripte direkt an deine Shell übergeben möchtest. Die manuelle Installation ist in [INSTALLATION.md](docs/INSTALLATION.md) beschrieben.
 
 ## Tastenkürzel
 
 | Taste | Aktion |
 | --- | --- |
-| `↑` `↓` / `j` `k` | Auswählen |
-| `←` `h` `Backspace` | Zum übergeordneten Ordner |
-| `→` `l` `Enter` | Ordner öffnen / Datei starten |
-| `g` `G` / `Home` `End` | Anfang / Ende |
-| `PgUp` `PgDn` / `Ctrl-U` `Ctrl-D` | Seitenweise / halbe Seite |
+| `↑` `↓` / `j` `k` | Eintrag auswählen |
+| `←` `h` / `Backspace` | Übergeordneten Ordner öffnen |
+| `→` `l` / `Enter` | Ordner öffnen oder Datei starten |
+| `g` `G` / `Home` `End` | Zum Anfang / Ende |
+| `PgUp` `PgDn` | Seitenweise navigieren |
+| `Ctrl-U` `Ctrl-D` | Halbe Seite hoch / runter |
 | `~` | Home-Verzeichnis |
 | `.` | Versteckte Dateien ein-/ausblenden |
-| `/` | Live-Filter |
-| `R` `F5` | Neu laden |
+| `/` | Live-Filter starten |
+| `R` / `F5` | Verzeichnis neu laden |
 | `Space` | Eintrag markieren |
-| `a` | Alle markieren / Markierung aufheben |
+| `a` | Alle sichtbaren Einträge markieren / Markierung aufheben |
 | `y` `x` `p` | Kopieren / Ausschneiden / Einfügen |
-| `d` `Delete` | In den Papierkorb |
-| `D` | Endgültig löschen (mit Bestätigung) |
-| `r` `F2` | Umbenennen |
-| `n` `N` | Neue Datei / neuer Ordner |
+| `d` / `Delete` | In den Papierkorb |
+| `D` | Endgültig löschen (Bestätigung erforderlich) |
+| `r` / `F2` | Umbenennen |
+| `n` / `N` | Neue Datei / neuer Ordner |
 | `Esc` | Filter, Markierung oder Zwischenablage aufheben |
-| `?` `F1` | Hilfe |
-| `q` `Ctrl-C` | Beenden |
+| `?` / `F1` | Hilfe anzeigen |
+| `q` / `Ctrl-C` | Beenden |
 
-## Projektstruktur
+Eine ausführliche Anleitung mit Arbeitsabläufen und Hinweisen steht in **[docs/BEDIENUNG.md](docs/BEDIENUNG.md)**.
 
-| Modul | Verantwortung |
-| --- | --- |
-| `term.rs` | Terminalsteuerung und Ereignisse über Crossterm |
-| `input.rs` | Backend-unabhängiges Tastenmodell |
-| `render.rs` | Zellpuffer und differenzielle Ausgabe |
-| `width.rs` | Unicode-Zellbreiten über `unicode-width` |
-| `fs_ops.rs` | Dateisystemoperationen |
-| `preview.rs` | Datei- und Ordnervorschau |
-| `app.rs` | Anwendungszustand und Eingabelogik |
-| `ui.rs` | Darstellung der Oberfläche |
-| `theme.rs` | Farbschema |
+## Sicherheit
 
-## Plattform- und Funktionsgrenzen
+Lumen arbeitet mit den Rechten des aufrufenden Benutzers direkt auf dem lokalen Dateisystem.
 
-- Lumen unterstützt derzeit ausschließlich Linux.
-- Nicht-UTF-8-Dateinamen bleiben in Dateisystemoperationen als native Linux-Pfade erhalten. Die Oberfläche zeigt für nicht darstellbare Bytes eine verlustbehaftete Ersatzdarstellung; beim unveränderten Bestätigen eines Umbenennens wird der Originalname geschützt.
-- Dateien werden über `xdg-open` gestartet. Interaktive Terminalprogramme wie `vim` sind damit nicht als eingebettete Programme nutzbar.
-- Das Beenden stellt nicht automatisch das Arbeitsverzeichnis der aufrufenden Shell um.
+- Kopieren wird zunächst in temporären Dateien bzw. Verzeichnissen vorbereitet und erst danach ohne Überschreiben veröffentlicht.
+- Umbenennen und Verschieben innerhalb eines Dateisystems verwenden eine atomare No-Replace-Operation.
+- Symlinks werden als Links behandelt; rekursives Löschen folgt nicht ihren Zielen.
+- Endgültiges Löschen ist nicht rückgängig zu machen. Nutze bevorzugt den Papierkorb (`d`).
+- Dateivorschau liest nur begrenzte Datenmengen und öffnet keine Spezialdateien, die blockieren könnten.
+- Lumen führt keine Shell-Kommandos aus Dateinamen zusammen und benötigt keine Netzwerkverbindung.
 
-## Sicherheit und Datenschutz
+Weitere Informationen: [Sicherheitsmodell und Grenzen](docs/SICHERHEIT.md), [SECURITY.md](SECURITY.md).
 
-Lumen arbeitet direkt mit dem Dateisystem des ausführenden Benutzers. Dateioperationen sollten daher mit Bedacht verwendet werden; endgültiges Löschen ist nicht rückgängig zu machen. Sicherheitslücken bitte verantwortungsvoll und nicht als öffentliches Issue mit ausnutzbaren Details melden – siehe [SECURITY.md](SECURITY.md).
+## Qualität und Plattform
 
-Bitte keine Zugangsdaten, privaten Schlüssel, persönlichen Konfigurationen oder lokalen Build-Artefakte committen. Die Repository-Ignore-Regeln schließen übliche lokale Geheimnisdateien aus; sie ersetzen jedoch keine Prüfung vor dem Push.
+Die CI prüft Lizenz-/Advisory-Metadaten, Formatierung, Clippy mit Warnungen als Fehler, Tests, Release-Build und die Mindest-Rust-Version 1.87. Die Test-Suite deckt unter anderem Dateisystemoperationen, Konfliktverhalten, Sortierung, Terminal-Key-Mapping, Unicode und Vorschau ab.
 
-## Lizenz
+**Wichtig:** CI-Erfolg ist kein Ersatz für manuelle Tests in unterschiedlichen Terminal-Emulatoren und auf realen Dateisystemen. Vor einem produktiven Rollout sollten die Hinweise in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md) abgearbeitet werden.
 
-Lumen steht unter der **GNU General Public License v3.0 oder einer späteren Version (GPL-3.0-or-later)**. Der vollständige Lizenztext liegt in [`LICENSE`](LICENSE). Abgeleitete und weitergegebene Versionen müssen die Freiheit der Nutzer unter den Bedingungen der GPL erhalten. Die Lizenz erlaubt ausdrücklich auch kommerzielle Nutzung und den Verkauf von Kopien; sie verlangt bei Weitergabe eines abgeleiteten Gesamtwerks unter anderem die Bereitstellung des entsprechenden Quellcodes unter GPL.
+## Projekt und Lizenz
+
+- [Änderungsprotokoll](CHANGELOG.md)
+- [Architektur](docs/ARCHITEKTUR.md)
+- [Installation und Fehlerbehebung](docs/INSTALLATION.md)
+- [Mitwirken](CONTRIBUTING.md)
+- [Sicherheitsmeldungen](SECURITY.md)
+
+Lumen ist freie Software unter **GNU GPL-3.0-or-later**. Du darfst es nutzen, untersuchen, verändern und weitergeben; bei Weitergabe abgeleiteter Versionen bleiben die durch die GPL garantierten Freiheiten erhalten. Details stehen in [LICENSE](LICENSE).
