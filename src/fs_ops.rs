@@ -973,7 +973,12 @@ fn read_dir_impl(
     let mut inaccessible_subdirectory = false;
     for item in fs::read_dir(path)? {
         // Einzelne unlesbare Einträge werden übersprungen, nicht das ganze Verzeichnis.
-        let Ok(item) = item else { continue };
+        let Ok(item) = item else {
+            if admin_session_active() {
+                inaccessible_subdirectory = true;
+            }
+            continue;
+        };
         let name = item.file_name().to_string_lossy().into_owned();
         if !show_hidden && name.starts_with('.') {
             continue;
@@ -993,6 +998,8 @@ fn read_dir_impl(
                 }
             }
             entries.push(entry);
+        } else if admin_session_active() {
+            inaccessible_subdirectory = true;
         }
     }
     if inaccessible_subdirectory && admin_session_active() {
