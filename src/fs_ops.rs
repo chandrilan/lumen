@@ -276,15 +276,24 @@ pub fn unique_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
 
 /// Kopiert Datei, Ordner (rekursiv) oder Symlink (als Symlink).
 ///
-/// Ziele werden exklusiv angelegt. Bei einem Fehler werden neu angelegte
-/// Teilkopien nach Möglichkeit vollständig entfernt; vorhandene Ziele bleiben
-/// unangetastet.
+/// Daten werden zunächst in einer zufällig benannten temporären Datei bzw.
+/// einem temporären Verzeichnis neben dem Ziel aufgebaut und erst nach
+/// erfolgreichem Abschluss atomar und ohne Überschreiben veröffentlicht.
 pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     let kind = meta.file_type();
+    let parent = dest
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
 
     if kind.is_symlink() {
-        return symlink(fs::read_link(src)?, dest);
+        let stage = tempfile::Builder::new()
+            .prefix(".lumen-copy-")
+            .tempdir_in(parent)?;
+        let staged_link = stage.path().join("entry");
+        symlink(fs::read_link(src)?, &staged_link)?;
+        return rename(&staged_link, dest);
     }
 
     if kind.is_dir() {
@@ -294,43 +303,47 @@ pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
                 "Ordner kann nicht in sich selbst kopiert werden",
             ));
         }
-        fs::create_dir(dest)?;
-        let result = (|| {
-            for item in fs::read_dir(src)? {
-                let item = item?;
-                copy_path(&item.path(), &dest.join(item.file_name()))?;
-            }
-            // Erst nach allen Kindern setzen, damit auch schreibgeschützte
-            // Quellordner zuverlässig befüllt werden können.
-            fs::set_permissions(dest, meta.permissions())
-        })();
-        if result.is_err() {
-            cleanup_partial(dest);
+        let stage = tempfile::Builder::new()
+            .prefix(".lumen-copy-")
+            .tempdir_in(parent)?;
+        if let Err(error) = copy_dir_contents(src, stage.path()) {
+            cleanup_partial(stage.path());
+            return Err(error);
         }
-        return result;
+        if let Err(error) = rename(stage.path(), dest) {
+            cleanup_partial(stage.path());
+            return Err(error);
+        }
+        return Ok(());
     }
 
     if kind.is_file() {
         let mut input = File::open(src)?;
-        let mut output = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(dest)?;
-        let result = (|| {
-            io::copy(&mut input, &mut output)?;
-            output.flush()?;
-            fs::set_permissions(dest, meta.permissions())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(dest);
-        }
-        return result;
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        io::copy(&mut input, staged.as_file_mut())?;
+        staged.as_file_mut().flush()?;
+        staged.as_file().set_permissions(meta.permissions())?;
+        staged
+            .persist_noclobber(dest)
+            .map(|_| ())
+            .map_err(|error| error.error)?;
+        return Ok(());
     }
 
     Err(io::Error::new(
         ErrorKind::Unsupported,
         "Spezialdatei kann nicht kopiert werden",
     ))
+}
+
+/// Befüllt ein bereits exklusiv angelegtes temporäres Verzeichnis.
+fn copy_dir_contents(src: &Path, dest: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    for item in fs::read_dir(src)? {
+        let item = item?;
+        copy_path(&item.path(), &dest.join(item.file_name()))?;
+    }
+    fs::set_permissions(dest, meta.permissions())
 }
 
 /// Entfernt eine unvollständige Kopie. Schreibrechte werden nur für den
