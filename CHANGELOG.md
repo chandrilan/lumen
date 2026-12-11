@@ -2,6 +2,14 @@
 
 Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog; Versionierung folgt Semantic Versioning.
 
+## [1.2.0] – 2026-12-11
+
+### Neu und verbessert
+- Ordnerstatistiken sind standardmäßig deaktiviert und werden bei Bedarf pro sichtbarem Ordner berechnet sowie während der Sitzung zwischengespeichert.
+- Navigation in geschützte Verzeichnisse mit einmaliger sudo-Authentifizierung für die laufende Sitzung.
+- Zuverlässigere Rückkehr aus dem externen nano-Editor durch erzwungenes Neuzeichnen des Terminals.
+- Regressionstests für Statistik-Cache und Terminal-Rendering.
+
 ## [1.1.0] – 2026-12-11
 
 - Directory tabs: `Ctrl-T` creates, `Tab` switches, `Ctrl-W` closes.
