@@ -212,18 +212,53 @@ pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
                 .unwrap_or("Archiv konnte nicht gelesen werden"),
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| {
-            line.chars()
-                .filter(|character| !character.is_control())
-                .collect::<String>()
+    let listing = std::str::from_utf8(&output.stdout).map_err(|_| {
+        io::Error::new(
+            ErrorKind::InvalidData,
+            "Archiv enthält Dateinamen, die nicht als UTF-8 darstellbar sind",
+        )
+    })?;
+    let mut entries = Vec::new();
+    for line in listing.lines() {
+        if line.chars().any(char::is_control) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Archiv enthält einen Dateinamen mit Steuerzeichen",
+            ));
+        }
+        validate_archive_member(Path::new(line))?;
+        entries.push(line.to_owned());
+    }
+    Ok(entries)
+}
+
+/// Verhindert absolute Archivpfade und Pfadkomponenten, die aus dem Zielordner führen.
+fn validate_archive_member(member: &Path) -> io::Result<()> {
+    use std::path::Component;
+
+    if member.as_os_str().is_empty()
+        || member.is_absolute()
+        || member.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
         })
-        .collect())
+    {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            format!("unsicherer Archivpfad: {}", member.display()),
+        ));
+    }
+    Ok(())
 }
 
 /// Entpackt ein Archiv in das Ziel, ohne vorhandene Dateien zu überschreiben.
 pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
+    // Vor dem Aufruf externer Entpacker alle sichtbaren Archivpfade prüfen.
+    // So werden Zip-Slip- und TAR-Path-Traversal-Einträge bereits beim
+    // Vorab-Listing abgewiesen, bevor Dateien geschrieben werden.
+    list_archive(path)?;
     let kind = archive_kind(path)
         .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
     let output = match kind {
