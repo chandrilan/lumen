@@ -48,14 +48,11 @@ fn helper_output(operation: &str, args: &[&OsStr]) -> io::Result<Output> {
         Ok(output)
     } else {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            if message.is_empty() {
-                "privilegierte Operation fehlgeschlagen".to_owned()
-            } else {
-                message
-            },
-        ))
+        Err(io::Error::other(if message.is_empty() {
+            "privilegierte Operation fehlgeschlagen".to_owned()
+        } else {
+            message
+        }))
     }
 }
 
@@ -1297,6 +1294,30 @@ pub fn open_detached(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn privileged_helper_dispatches_filesystem_operations() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let path = tmp.path().join("helper-created.txt");
+        super::privileged_helper(&[
+            OsString::from("create-file"),
+            path.clone().into_os_string(),
+        ])?;
+        assert!(path.is_file());
+        let renamed = tmp.path().join("helper-renamed.txt");
+        super::privileged_helper(&[
+            OsString::from("rename"),
+            path.into_os_string(),
+            renamed.clone().into_os_string(),
+        ])?;
+        assert!(renamed.is_file());
+        super::privileged_helper(&[
+            OsString::from("remove"),
+            renamed.clone().into_os_string(),
+        ])?;
+        assert!(!renamed.exists());
+        Ok(())
+    }
+
     #[test]
     fn privileged_listing_protocol_preserves_non_utf8_paths() {
         let path = b"/tmp/lumen-invalid-\xff";
