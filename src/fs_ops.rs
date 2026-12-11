@@ -1489,6 +1489,29 @@ mod tests {
     }
 
     #[test]
+    fn zip_archive_extracts_after_type_and_size_validation() -> io::Result<()> {
+        if Command::new("zip").arg("-v").output().is_err()
+            || Command::new("unzip").arg("-v").output().is_err()
+        {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let source = tmp.path().join("source");
+        fs::create_dir(&source)?;
+        fs::write(source.join("inside.txt"), "zip payload")?;
+        let archive = tmp.path().join("sample.zip");
+        create_archive(&archive, &source, &[source.join("inside.txt")])?;
+        let destination = tmp.path().join("destination");
+        fs::create_dir(&destination)?;
+        extract_archive(&archive, &destination)?;
+        assert_eq!(
+            fs::read_to_string(destination.join("inside.txt"))?,
+            "zip payload"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn natural_order_compares_numbers_by_value() {
         assert_eq!(natural_cmp("file2", "file10"), Ordering::Less);
         assert_eq!(natural_cmp("file10", "file2"), Ordering::Greater);
