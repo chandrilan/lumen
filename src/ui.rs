@@ -627,7 +627,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 25] = [
+    const LINES: [(&str, &str); 26] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
         ("→ l  Enter", "Ordner öffnen / Text mit nano bearbeiten"),
@@ -655,6 +655,7 @@ fn draw_help(buf: &mut Buffer) {
         ("Archive", ""),
         ("e", "Archiv entpacken (ohne Überschreiben)"),
         ("z", "Auswahl als TAR/ZIP archivieren"),
+        ("A", "Markierte Einträge zum markierten Archiv hinzufügen"),
         ("", "Beliebige Taste schließt die Hilfe"),
     ];
     let (width, height) = (buf.width(), buf.height());
