@@ -1,0 +1,87 @@
+.TH LUMEN 1 "December 2026" "lumen 1.0.0" "User Commands"
+.SH NAME
+lumen \- fast, focused terminal file manager for Linux
+.SH SYNOPSIS
+.B lumen
+.RI [ OPTIONS ]
+.RI [ DIRECTORY ]
+.SH DESCRIPTION
+.B lumen
+is a keyboard-driven terminal file manager with an adaptive multi-pane interface, file preview, filtering, multi-selection and safe local file operations.
+.SH OPTIONS
+.TP
+.BR -h ", " --help
+Print usage information.
+.TP
+.BR -V ", " --version
+Print version information.
+.SH NAVIGATION
+.TP
+.BR Up / Down ", " j / k
+Move selection.
+.TP
+.BR Left / Right ", " h / l ", " Backspace / Enter
+Navigate to parent or enter/open selected item.
+.TP
+.BR g / G ", " Home / End
+Select first or last item.
+.TP
+.BR PgUp / PgDn
+Move by one page.
+.TP
+.BR ~
+Go to the home directory.
+.SH FILE OPERATIONS
+.TP
+.B Space
+Toggle mark on the selected item.
+.TP
+.B a
+Mark all visible entries or clear those marks.
+.TP
+.B y / x / p
+Copy, cut and paste.
+.TP
+.B d / Delete
+Move selected entries to the desktop trash using gio.
+.TP
+.B D
+Permanently delete after confirmation.
+.TP
+.B r / F2
+Rename.
+.TP
+.B n / N
+Create a file or directory.
+.TP
+.B /
+Start a live name filter.
+.TP
+.B .
+Toggle hidden entries.
+.TP
+.B R / F5
+Reload the current directory.
+.TP
+.B ? / F1
+Show help.
+.TP
+.B q / Ctrl-C
+Quit.
+.SH DEPENDENCIES
+Linux, an interactive ANSI-compatible terminal, and Rust 1.87+ when building from source. The optional
+.B xdg-open
+command opens files with their desktop default application. The optional
+.B gio
+command provides trash integration.
+.SH SAFETY
+Lumen runs with the invoking user's permissions. Copy and rename operations refuse to overwrite existing targets. Permanent deletion cannot be undone. Prefer the trash action when available.
+.SH FILES
+No persistent configuration files are currently created.
+.SH SEE ALSO
+.BR xdg-open (1),
+.BR gio (1)
+.SH LICENSE
+GNU GPL version 3 or later.
+.SH BUGS
+Report bugs at https://github.com/f-logging2030/lumen/issues.
