@@ -951,10 +951,7 @@ mod tests {
     #[test]
     fn failed_cut_paste_keeps_unmoved_items_in_clipboard() -> io::Result<()> {
         let (tmp, mut app) = setup()?;
-        press(
-            &mut app,
-            &[Key::Char('l'), Key::Char('x'), Key::Char('h')],
-        );
+        press(&mut app, &[Key::Char('l'), Key::Char('x'), Key::Char('h')]);
         fs::remove_file(tmp.path().join("dir/inner.txt"))?;
         press(&mut app, &[Key::Char('p')]);
 
