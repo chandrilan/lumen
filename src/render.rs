@@ -81,7 +81,7 @@ impl Rect {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Cell {
     symbol: String,
     style: Style,
@@ -133,7 +133,7 @@ impl Buffer {
     pub fn fill(&mut self, rect: Rect, style: Style) {
         for y in rect.y..rect.bottom().min(self.height) {
             for x in rect.x..rect.right().min(self.width) {
-                self.set(x, y, ' ', style, 1);
+                self.set(x, y, " ".to_owned(), style, 1);
             }
         }
     }
