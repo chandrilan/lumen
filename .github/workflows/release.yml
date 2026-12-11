@@ -69,7 +69,12 @@ jobs:
         run: cargo test --all-targets --locked
 
       - name: Check minimum supported Rust version
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # 1.87.0
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned action revision
+        with:
+          toolchain: 1.87.0
+
+      - name: Compile on minimum supported Rust version
+        run: cargo check --all-targets --locked
 
       - name: Install stable Rust again for release build
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -82,7 +87,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist/package
           cp target/release/lumen LICENSE README.md dist/package/
-          tar -C dist/package -czf "dist/lumen-x86_64-unknown-linux-gnu.tar.gz" lumen LICENSE README.md
+          mkdir -p dist/package/docs dist/package/completions
+          cp docs/lumen.1 dist/package/docs/
+          cp completions/lumen.bash dist/package/completions/
+          tar -C dist/package -czf "dist/lumen-x86_64-unknown-linux-gnu.tar.gz" lumen LICENSE README.md docs completions
           cd dist
           sha256sum lumen-x86_64-unknown-linux-gnu.tar.gz > checksums.txt
 
