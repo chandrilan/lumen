@@ -409,6 +409,19 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
             );
         }
         Preview::Error(reason) => centered_note(buf, inner, reason, Style::new(RED, BASE)),
+        Preview::Archive { entries, .. } => {
+            for (row, entry) in entries.iter().take(inner.h).enumerate() {
+                let y = inner.y + row;
+                buf.put_str(inner.x + 1, y, "·", Style::new(PEACH, BASE), 1);
+                buf.put_str(
+                    inner.x + 3,
+                    y,
+                    &truncate(entry, inner.w.saturating_sub(4)),
+                    Style::new(TEXT, BASE),
+                    inner.w.saturating_sub(4),
+                );
+            }
+        }
         Preview::Dir { entries, .. } => {
             for (row, entry) in entries.iter().take(inner.h).enumerate() {
                 let line = Row {
@@ -489,6 +502,7 @@ fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
     } else {
         match &app.preview {
             Preview::Dir { total, .. } if entry.is_dir => count_label(*total),
+            Preview::Archive { total, .. } => format!("Archiv · {}", count_label(*total)),
             Preview::Empty if entry.is_dir => "leer".to_owned(),
             _ => fs_ops::human_size(entry.size),
         }
