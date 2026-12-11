@@ -102,7 +102,13 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
                     Action::Quit => return Ok(()),
                     Action::Continue => {}
                     Action::Edit(path) => {
-                        if let Err(error) = term.run_nano(&path) {
+                        if let Err(error) = term.run_nano(&path, false) {
+                            eprintln!("lumen: {error}");
+                        }
+                        app.refresh_after_external();
+                    }
+                    Action::EditAsRoot(path) => {
+                        if let Err(error) = term.run_nano(&path, true) {
                             eprintln!("lumen: {error}");
                         }
                         app.refresh_after_external();
