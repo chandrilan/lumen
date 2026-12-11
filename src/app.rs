@@ -13,6 +13,7 @@ use crate::preview::Preview;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Continue,
+    Edit(PathBuf),
     Quit,
 }
 
@@ -187,6 +188,14 @@ fn save_favorites(favorites: &HashSet<PathBuf>) -> io::Result<()> {
         writeln!(temp, "{path}")?;
     }
     temp.persist(&file).map(|_| ()).map_err(|error| error.error)
+}
+
+fn is_text_file(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let mut sample = [0u8; 8192];
+    let Ok(read) = file.read(&mut sample) else { return false };
+    !sample[..read].contains(&0) && std::str::from_utf8(&sample[..read]).is_ok()
 }
 
 /// „1 Eintrag“ / „n Einträge“.
@@ -499,17 +508,25 @@ impl App {
         }
     }
 
-    fn open_current(&mut self) {
-        let Some(entry) = self.current() else { return };
+    fn open_current(&mut self) -> Action {
+        let Some(entry) = self.current() else { return Action::Continue };
         let (path, is_dir, name) = (entry.path.clone(), entry.is_dir, entry.name.clone());
         if is_dir {
             self.change_dir(path, None);
+            Action::Continue
+        } else if is_text_file(&path) {
+            Action::Edit(path)
         } else {
             match fs_ops::open_detached(&path) {
                 Ok(()) => self.info(format!("Geöffnet: {name}")),
                 Err(error) => self.fail(format!("{name}: {}", fs_ops::describe(&error))),
             }
+            Action::Continue
         }
+    }
+
+    pub fn refresh_after_external(&mut self) {
+        self.reload(None);
     }
 
     // ---- Tasten ------------------------------------------------------------
@@ -544,7 +561,8 @@ impl App {
             Key::Home | Key::Char('g') => self.select(0),
             Key::End | Key::Char('G') => self.select(usize::MAX),
             Key::Left | Key::Char('h') | Key::Backspace => self.go_up(),
-            Key::Right | Key::Char('l') | Key::Enter => self.open_current(),
+            Key::Right | Key::Char('l') => { self.open_current(); }
+            Key::Enter => return self.open_current(),
             Key::Char('~') => self.go_home(),
             Key::Char('f') => self.toggle_favorite(),
             Key::Char('F') => self.next_favorite(),
