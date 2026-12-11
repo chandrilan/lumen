@@ -26,6 +26,7 @@ pub enum InputKind {
     Filter,
     GoTo,
     ContentSearch,
+    ArchiveCreate,
 }
 
 /// Sortierreihenfolge der Dateiliste.
@@ -592,6 +593,9 @@ impl App {
         if is_dir {
             self.change_dir(path, None);
             Action::Continue
+        } else if fs_ops::archive_kind(&path).is_some() {
+            self.info("Archivinhalt rechts · e zum Entpacken");
+            Action::Continue
         } else if is_text_file(&path) {
             if needs_elevation(&path) {
                 Action::EditAsRoot(path)
@@ -647,6 +651,8 @@ impl App {
                 self.open_current();
             }
             Key::Enter => return self.open_current(),
+            Key::Char('e') => self.extract_current_archive(),
+            Key::Char('z') => self.start_archive_create(),
             Key::Char('~') => self.go_home(),
             Key::Char('f') => self.toggle_favorite(),
             Key::Char('F') => self.next_favorite(),
@@ -731,6 +737,7 @@ impl App {
             InputKind::Filter => {}
             InputKind::GoTo => self.apply_goto(&name),
             InputKind::ContentSearch => self.apply_content_search(&name),
+            InputKind::ArchiveCreate => self.apply_create_archive(&name),
             InputKind::Rename(old) => self.apply_rename(old, &name),
             InputKind::NewFile => self.apply_create(&name, false),
             InputKind::NewDir => self.apply_create(&name, true),
@@ -779,6 +786,63 @@ impl App {
                 self.filter.clear();
                 self.reload(Some(name.to_owned()));
                 self.info(format!("„{name}“ angelegt"));
+            }
+            Err(error) => self.fail(format!("{name}: {}", fs_ops::describe(&error))),
+        }
+    }
+
+
+    fn extract_current_archive(&mut self) {
+        let Some(path) = self.current().map(|entry| entry.path.clone()) else {
+            return;
+        };
+        if fs_ops::archive_kind(&path).is_none() {
+            return self.info("Bitte zuerst ein TAR- oder ZIP-Archiv auswählen");
+        }
+        match fs_ops::extract_archive(&path, &self.cwd) {
+            Ok(()) => {
+                self.reload(None);
+                self.info(format!("Archiv entpackt: {}", file_label(&path)));
+            }
+            Err(error) => self.fail(format!(
+                "{}: {}",
+                file_label(&path),
+                fs_ops::describe(&error)
+            )),
+        }
+    }
+
+    fn start_archive_create(&mut self) {
+        let paths: Vec<PathBuf> = self
+            .targets()
+            .into_iter()
+            .filter(|path| path.parent() == Some(self.cwd.as_path()))
+            .collect();
+        if paths.is_empty() {
+            return self.fail("Keine Einträge aus dem aktuellen Ordner ausgewählt");
+        }
+        self.mode = Mode::Input(Input::new(InputKind::ArchiveCreate, "archive.tar.gz"));
+    }
+
+    fn apply_create_archive(&mut self, name: &str) {
+        if let Err(reason) = fs_ops::validate_name(name) {
+            return self.fail(reason);
+        }
+        let paths: Vec<PathBuf> = self
+            .targets()
+            .into_iter()
+            .filter(|path| path.parent() == Some(self.cwd.as_path()))
+            .collect();
+        if paths.is_empty() {
+            return self.fail("Keine Einträge aus dem aktuellen Ordner ausgewählt");
+        }
+        let destination = self.cwd.join(name);
+        match fs_ops::create_archive(&destination, &self.cwd, &paths) {
+            Ok(()) => {
+                self.marks.clear();
+                self.filter.clear();
+                self.reload(Some(name.to_owned()));
+                self.info(format!("Archiv erstellt: {name}"));
             }
             Err(error) => self.fail(format!("{name}: {}", fs_ops::describe(&error))),
         }
