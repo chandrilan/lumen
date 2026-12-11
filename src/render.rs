@@ -3,6 +3,9 @@
 
 use std::fmt::Write as _;
 
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
 use crate::width::{char_width, display_char};
 
 /// Truecolor-Farbe.
@@ -80,7 +83,7 @@ impl Rect {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cell {
-    ch: char,
+    symbol: String,
     style: Style,
     /// 1 = normal, 2 = breites Zeichen, 0 = rechte Hälfte eines breiten Zeichens.
     width: u8,
@@ -89,7 +92,7 @@ struct Cell {
 impl Cell {
     fn blank(style: Style) -> Self {
         Self {
-            ch: ' ',
+            symbol: " ".to_owned(),
             style,
             width: 1,
         }
@@ -146,16 +149,16 @@ impl Buffer {
         max_width: usize,
     ) -> usize {
         let mut used = 0;
-        for c in text.chars() {
-            let c = display_char(c);
-            let width = char_width(c);
+        for grapheme in text.graphemes(true) {
+            let symbol: String = grapheme.chars().map(display_char).collect();
+            let width = UnicodeWidthStr::width(&symbol);
             if width == 0 {
                 continue;
             }
             if used + width > max_width {
                 break;
             }
-            self.set(x + used, y, c, style, width);
+            self.set(x + used, y, symbol, style, width);
             used += width;
         }
         used
@@ -166,11 +169,11 @@ impl Buffer {
         let c = display_char(c);
         let width = char_width(c);
         if width > 0 {
-            self.set(x, y, c, style, width);
+            self.set(x, y, c.to_string(), style, width);
         }
     }
 
-    fn set(&mut self, x: usize, y: usize, ch: char, style: Style, width: usize) {
+    fn set(&mut self, x: usize, y: usize, symbol: String, style: Style, width: usize) {
         if x + width > self.width || y >= self.height {
             return;
         }
@@ -178,7 +181,7 @@ impl Buffer {
         // Überschreiben wir Teile eines breiten Zeichens, bleibt die andere Hälfte
         // nicht als Halbzeichen zurück.
         for pos in x..x + width {
-            let Some(cell) = self.cells.get(row + pos).copied() else {
+            let Some(cell) = self.cells.get(row + pos).cloned() else {
                 continue;
             };
             if cell.width == 0 && pos == x && x > 0 {
@@ -193,7 +196,7 @@ impl Buffer {
         }
         if let Some(cell) = self.cells.get_mut(row + x) {
             *cell = Cell {
-                ch,
+                symbol,
                 style,
                 width: u8::try_from(width).unwrap_or(1),
             };
@@ -201,7 +204,7 @@ impl Buffer {
         if width == 2 {
             if let Some(tail) = self.cells.get_mut(row + x + 1) {
                 *tail = Cell {
-                    ch: ' ',
+                    symbol: " ".to_owned(),
                     style,
                     width: 0,
                 };
@@ -216,7 +219,7 @@ impl Buffer {
             .skip(y * self.width)
             .take(self.width)
             .filter(|cell| cell.width != 0)
-            .map(|cell| cell.ch)
+            .map(|cell| cell.symbol.as_str())
             .collect()
     }
 
@@ -276,7 +279,7 @@ impl Screen {
                 push_style(&mut body, cell.style);
                 current = Some(cell.style);
             }
-            body.push(cell.ch);
+            body.push_str(&cell.symbol);
             cursor = Some((x + usize::from(cell.width), y));
         }
 
@@ -388,4 +391,15 @@ mod tests {
         screen.back_mut().put_str(0, 0, "ab", PLAIN, 6);
         assert!(screen.flush().contains("\x1b[2J"));
     }
+
+    #[test]
+    fn grapheme_clusters_are_written_as_one_terminal_glyph() {
+        let mut buf = Buffer::new(4, 1, PLAIN);
+        let family = "👨‍👩‍👧‍👦";
+        let used = buf.put_str(0, 0, family, PLAIN, 4);
+        assert_eq!(used, 2);
+        assert_eq!(buf.text_at(0), format!("{family}  "));
+    }
+
+
 }
