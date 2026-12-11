@@ -294,6 +294,10 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     );
 
     let mut right = width;
+    if let Some(query) = &app.content_search {
+        let label = format!(" Inhalt: {} ", truncate(query, 20));
+        right -= right_aligned(buf, right, 0, &label, Style::new(CRUST, TEAL).bold()) + 1;
+    }
     if !app.filter.is_empty() {
         let label = format!(" / {} ", truncate(&app.filter, 20));
         right -= right_aligned(buf, right, 0, &label, Style::new(CRUST, YELLOW).bold()) + 1;
@@ -588,7 +592,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 30] = [
+    const LINES: [(&str, &str); 31] = [
         ("Navigation", ""),
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
@@ -604,6 +608,7 @@ fn draw_help(buf: &mut Buffer) {
         ("Ansicht", ""),
         (".", "Versteckte Dateien"),
         ("s", "Sortierung: Name / Größe / Änderung"),
+        ("Ctrl-F", "Rekursive Suche in Dateiinhalten (ripgrep)"),
         ("/", "Filtern"),
         ("R  F5", "Neu laden"),
         ("Dateien", ""),
