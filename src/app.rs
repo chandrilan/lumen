@@ -308,7 +308,7 @@ impl App {
         if let Some((mount, _)) = self
             .archive_mounts
             .iter()
-            .find(|(mount, _)| self.cwd.starts_with(&mount.root)
+            .find(|(mount, _)| self.cwd.starts_with(&mount.root))
         {
             let relative = self.cwd.strip_prefix(&mount.root).unwrap_or(Path::new(""));
             return format!("{}::/{}", mount.archive.display(), relative.display());
