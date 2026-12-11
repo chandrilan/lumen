@@ -1,6 +1,6 @@
 //! Zustand und Logik des Dateimanagers (ohne jede Terminal-Ausgabe).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -140,6 +140,9 @@ pub struct App {
     pub marks: HashSet<PathBuf>,
     pub favorites: HashSet<PathBuf>,
     pub sort_mode: SortMode,
+    /// Rekursive Statistiken bleiben bis zum Prozessende unverändert im Cache.
+    pub stats_enabled: bool,
+    stats_cache: HashMap<PathBuf, (u64, usize)>,
     pub tabs: Vec<PathBuf>,
     pub active_tab: usize,
     pub content_search: Option<String>,
@@ -243,7 +246,7 @@ impl Drop for App {
 impl App {
     pub fn new(start: &Path) -> io::Result<Self> {
         let cwd = start.canonicalize()?;
-        let all = fs_ops::read_dir_with_stats(&cwd, false)?;
+        let all = fs_ops::read_dir(&cwd, false)?;
         let mut app = Self {
             cwd: cwd.clone(),
             all,
@@ -257,6 +260,8 @@ impl App {
             marks: HashSet::new(),
             favorites: load_favorites(),
             sort_mode: SortMode::Name,
+            stats_enabled: false,
+            stats_cache: HashMap::new(),
             tabs: vec![cwd.clone()],
             active_tab: 0,
             content_search: None,
@@ -395,6 +400,48 @@ impl App {
         self.update_preview();
     }
 
+    fn apply_directory_stats(&mut self, entries: &mut [Entry]) {
+        if !self.stats_enabled {
+            return;
+        }
+        for entry in entries.iter_mut().filter(|entry| entry.is_dir && !entry.is_symlink) {
+            let stats = self.stats_cache.get(&entry.path).copied().or_else(|| {
+                let result = fs_ops::directory_stats(&entry.path).ok();
+                if let Some(value) = result {
+                    self.stats_cache.insert(entry.path.clone(), value);
+                }
+                result
+            });
+            if let Some((bytes, count)) = stats {
+                entry.size = bytes;
+                entry.directory_items = Some(count);
+            } else {
+                entry.size = 0;
+                entry.directory_items = None;
+            }
+        }
+    }
+
+    fn toggle_directory_stats(&mut self) {
+        self.stats_enabled = !self.stats_enabled;
+        if self.stats_enabled {
+            let mut entries = std::mem::take(&mut self.all);
+            self.apply_directory_stats(&mut entries);
+            self.all = entries;
+            self.rebuild_view(self.current_name());
+            self.info("Ordnergrößen und Dateianzahlen aktiviert (Lazy-Cache für diese Sitzung)");
+        } else {
+            for entry in &mut self.all {
+                if entry.is_dir && !entry.is_symlink {
+                    entry.size = 0;
+                    entry.directory_items = None;
+                }
+            }
+            self.rebuild_view(self.current_name());
+            self.info("Ordnergrößen und Dateianzahlen deaktiviert");
+        }
+    }
+
     fn sort_entries(&mut self) {
         let mode = self.sort_mode;
         self.all.sort_by(|a, b| {
@@ -423,6 +470,12 @@ impl App {
             SortMode::Size => SortMode::Modified,
             SortMode::Modified => SortMode::Name,
         };
+        if self.sort_mode == SortMode::Size && !self.stats_enabled {
+            self.stats_enabled = true;
+            let mut entries = std::mem::take(&mut self.all);
+            self.apply_directory_stats(&mut entries);
+            self.all = entries;
+        }
         let keep = self.current_name();
         self.rebuild_view(keep);
         self.info(match self.sort_mode {
@@ -520,8 +573,9 @@ impl App {
     // ---- Ordner wechseln und laden ----------------------------------------
 
     fn change_dir(&mut self, path: PathBuf, select: Option<String>) {
-        match fs_ops::read_dir_with_stats(&path, self.show_hidden) {
-            Ok(entries) => {
+        match fs_ops::read_dir(&path, self.show_hidden) {
+            Ok(mut entries) => {
+                self.apply_directory_stats(&mut entries);
                 self.cwd = path;
                 self.content_search = None;
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
@@ -549,8 +603,9 @@ impl App {
             return;
         }
         let keep = select.or_else(|| self.current_name());
-        match fs_ops::read_dir_with_stats(&self.cwd, self.show_hidden) {
-            Ok(entries) => {
+        match fs_ops::read_dir(&self.cwd, self.show_hidden) {
+            Ok(mut entries) => {
+                self.apply_directory_stats(&mut entries);
                 self.all = entries;
                 self.parent = self.read_parent();
                 self.rebuild_view(keep);
@@ -766,6 +821,7 @@ impl App {
             Key::Char('f') => self.toggle_favorite(),
             Key::Char('F') => self.next_favorite(),
             Key::Char('s') => self.cycle_sort(),
+            Key::Char('i') => self.toggle_directory_stats(),
             Key::Ctrl('f') => self.mode = Mode::Input(Input::new(InputKind::ContentSearch, "")),
             Key::Ctrl('t') => self.new_tab(),
             Key::Ctrl('w') => self.close_tab(),
