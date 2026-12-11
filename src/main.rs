@@ -121,15 +121,13 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
                         }
                         app.refresh_after_external();
                     }
-                    Action::Authenticate => {
-                        match term.authenticate_sudo() {
-                            Ok(()) => {
-                                fs_ops::set_admin_session(true);
-                                app.privilege_result(true);
-                            }
-                            Err(error) => app.privilege_error(&error),
+                    Action::Authenticate => match term.authenticate_sudo() {
+                        Ok(()) => {
+                            fs_ops::set_admin_session(true);
+                            app.privilege_result(true);
                         }
-                    }
+                        Err(error) => app.privilege_error(&error),
+                    },
                 }
             }
         }
