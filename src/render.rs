@@ -151,7 +151,7 @@ impl Buffer {
         let mut used = 0;
         for grapheme in text.graphemes(true) {
             let symbol: String = grapheme.chars().map(display_char).collect();
-            let width = UnicodeWidthStr::width(&symbol);
+            let width = UnicodeWidthStr::width(symbol.as_str());
             if width == 0 {
                 continue;
             }
