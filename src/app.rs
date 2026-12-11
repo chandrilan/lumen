@@ -452,6 +452,10 @@ impl App {
 
     /// Liest den aktuellen Ordner neu ein; `select` oder sonst die bisherige Auswahl bleibt markiert.
     fn reload(&mut self, select: Option<String>) {
+        if let Some(query) = self.content_search.clone() {
+            self.apply_content_search(&query);
+            return;
+        }
         let keep = select.or_else(|| self.current_name());
         match fs_ops::read_dir(&self.cwd, self.show_hidden) {
             Ok(entries) => {
