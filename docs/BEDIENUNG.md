@@ -6,7 +6,7 @@ Lumen ist auf direkte Bedienung ausgelegt: Die Dateiliste ist der Mittelpunkt, d
 
 - **Kopfzeile:** aktueller Pfad, aktiver Tab und Such-/Filterstatus.
 - **Linker Bereich (breite Terminals):** Einordnung des aktuellen Ordners im übergeordneten Verzeichnis.
-- **Mitte:** Einträge des aktuellen Ordners. Ordner stehen zuerst; danach folgt natürliche Sortierung. Bei Ordnern zeigt die Größen-Spalte die rekursive Gesamtgröße und Anzahl aller enthaltenen Elemente (auch versteckte Dateien); Symlink-Ziele werden nicht mitgezählt.
+- **Mitte:** Einträge des aktuellen Ordners. Ordner stehen zuerst; danach folgt natürliche Sortierung. Rekursive Ordnergrößen und Dateianzahlen sind standardmäßig deaktiviert. Mit `i` werden sie bei Bedarf berechnet; bereits berechnete Pfade bleiben bis zum Programmende im Sitzungscache. Versteckte Dateien werden in der Statistik mitgezählt; Symlink-Ziele werden nicht verfolgt.
 - **Rechter Bereich:** Vorschau des markierten Eintrags.
 - **Statuszeile:** Anzahl/Status und Meldungen zu Aktionen.
 - **Eingabezeile:** Filter, neuer Name oder Umbenennung.
@@ -26,7 +26,8 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 | `Ctrl-W` | Aktuellen Tab schließen (mindestens ein Tab bleibt) |
 | `Ctrl-F` | Rekursive Inhaltssuche mit `ripgrep` starten |
 | `f` / `F` | Aktuelles Verzeichnis als Favorit speichern/entfernen; nächsten Favoriten öffnen |
-| `s` | Sortierung Name → Größe → Änderungszeit wechseln |
+| `s` | Sortierung Name → Größe → Änderungszeit wechseln; Größe aktiviert die Ordnerstatistik |
+| `i` | Rekursive Ordnergrößen und Dateianzahlen ein-/ausschalten |
 | `g` / `Home`, `G` / `End` | Zum ersten / letzten Eintrag |
 | `PgUp`, `PgDn` | Eine Seite bewegen |
 | `Ctrl-U`, `Ctrl-D` | Eine halbe Seite bewegen |
@@ -46,7 +47,7 @@ Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgeh
 - \`.\` schaltet versteckte Einträge (Dateinamen mit führendem Punkt) um.
 - \`R\` oder \`F5\` liest den Ordner neu ein, wenn andere Programme Dateien geändert haben.
 
-Der Filter `/` sucht ohne Beachtung der Groß-/Kleinschreibung in Dateinamen des aktuellen Ordners. `Ctrl-F` startet zusätzlich eine rekursive Volltextsuche mit `ripgrep` (`rg`); Treffer werden als Dateiliste angezeigt. Die Suche ist case-insensitive, verwendet feste Zeichenfolgen und überspringt `.git`. `Esc` beendet die Trefferansicht und stellt den Ordner wieder her. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`. Die Favoritenliste wird atomar aktualisiert; nicht mehr vorhandene Ordner werden beim Anspringen übersprungen. Die Sortierung gilt für die aktuelle Sitzung.
+Der Filter `/` sucht ohne Beachtung der Groß-/Kleinschreibung in Dateinamen des aktuellen Ordners. `Ctrl-F` startet zusätzlich eine rekursive Volltextsuche mit `ripgrep` (`rg`); Treffer werden als Dateiliste angezeigt. Die Suche ist case-insensitive, verwendet feste Zeichenfolgen und überspringt `.git`. `Esc` beendet die Trefferansicht und stellt den Ordner wieder her. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`. Die Favoritenliste wird atomar aktualisiert; nicht mehr vorhandene Ordner werden beim Anspringen übersprungen. Die Sortierung gilt für die aktuelle Sitzung. Die rekursive Ordnerstatistik ist optional (`i`), wird erst beim Aktivieren berechnet und für jeden Pfad bis zum Programmende zwischengespeichert. Beim erneuten Betreten oder Zurückkehren werden vorhandene Cache-Ergebnisse wiederverwendet; andere Unterordner werden erst ausgewertet, wenn sie in der aktuellen Ansicht benötigt werden.
 
 Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Home-Verzeichnis expandiert. Bei Eingabe eines Dateipfads öffnet Lumen den Elternordner und wählt die Datei aus.
 
