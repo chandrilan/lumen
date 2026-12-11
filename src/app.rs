@@ -1001,7 +1001,6 @@ mod tests {
         Ok(())
     }
 
-
     #[test]
     fn size_sort_uses_recursive_directory_sizes() -> io::Result<()> {
         let tmp = TempDir::new()?;
