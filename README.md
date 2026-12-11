@@ -20,7 +20,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 
 - **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel, Pfadsprung und mehrere Tabs.
 - **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten fordert Lumen einmalig `sudo`-Authentifizierung für diesen Editorstart an.
-- **Schneller Überblick:** Ordner zuerst, umschaltbare Sortierung nach Name, Größe oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status.
+- **Schneller Überblick:** Ordner zuerst, umschaltbare Sortierung nach Name, rekursiver Ordner-/Dateigröße oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status. Ordner zeigen zusätzlich die Gesamtzahl ihrer enthaltenen Elemente.
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
 - **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
