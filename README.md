@@ -14,7 +14,7 @@ Linux · Rust · GPL-3.0-or-later
 
 Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers ins Terminal: links der Kontext, in der Mitte die Dateiliste, rechts die Vorschau. Die Oberfläche bleibt auch bei schmalen Terminals sinnvoll nutzbar und zeichnet nur geänderte Zellen neu.
 
-> **Release-Linie:** 1.1.0 · Linux-only · Rust 1.87+
+> **Release-Linie:** 1.2.0 · Linux-only · Rust 1.87+
 
 ## Auf einen Blick
 
@@ -124,6 +124,10 @@ Lumen arbeitet mit den Rechten des aufrufenden Benutzers direkt auf dem lokalen 
 - Lumen führt keine Shell-Kommandos aus Dateinamen zusammen und benötigt keine Netzwerkverbindung.
 
 Weitere Informationen: [Sicherheitsmodell und Grenzen](docs/SICHERHEIT.md), [SECURITY.md](SECURITY.md).
+
+## Release erstellen
+
+Der offizielle Release wird über GitHub Actions veröffentlicht. Für jede neue Version zuerst die [Release-Anleitung](docs/RELEASING.md) beachten und anschließend den [Release-Workflow öffnen](https://github.com/chandrilan/lumen/actions/workflows/release.yml).
 
 ## Aktueller Funktionsumfang
 
