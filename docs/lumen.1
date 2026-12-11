@@ -78,7 +78,7 @@ command opens files with their desktop default application. The optional
 .B gio
 command provides trash integration.
 .SH SAFETY
-Lumen runs with the invoking user's permissions. Copy and rename operations refuse to overwrite existing targets. Permanent deletion cannot be undone. Prefer the trash action when available.
+Lumen runs with the invoking user's permissions. Text editing uses nano. If the file cannot be opened for writing by the current user, Lumen requests sudo authentication for that edit. sudo credentials are managed by the operating system; Lumen never stores passwords or keeps a privileged process running. Copy and rename operations refuse to overwrite existing targets. Permanent deletion cannot be undone. Prefer the trash action when available.
 .SH FILES
 Favorites are stored in $XDG_CONFIG_HOME/lumen/favorites or, if unset, ~/.config/lumen/favorites.
 .SH SEE ALSO
