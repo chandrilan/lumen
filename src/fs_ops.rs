@@ -155,6 +155,19 @@ fn path_name(path: &Path) -> String {
 
 /// Liest ein Verzeichnis: Ordner zuerst, dann natürlich sortiert (`a2` vor `a10`).
 pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+    read_dir_impl(path, show_hidden, false)
+}
+
+/// Liest ein Verzeichnis und berechnet zusätzlich rekursive Statistiken echter Ordner.
+pub fn read_dir_with_stats(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+    read_dir_impl(path, show_hidden, true)
+}
+
+fn read_dir_impl(
+    path: &Path,
+    show_hidden: bool,
+    include_directory_stats: bool,
+) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for item in fs::read_dir(path)? {
         // Einzelne unlesbare Einträge werden übersprungen, nicht das ganze Verzeichnis.
@@ -164,7 +177,7 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
             continue;
         }
         if let Some(mut entry) = Entry::from_path(item.path(), name) {
-            if entry.is_dir && !entry.is_symlink {
+            if include_directory_stats && entry.is_dir && !entry.is_symlink {
                 match directory_stats(&entry.path) {
                     Ok((bytes, count)) => {
                         entry.size = bytes;
@@ -551,7 +564,7 @@ mod tests {
         symlink(&outside, root.join("linked"))?;
 
         assert_eq!(directory_stats(&root)?, (7, 4));
-        let entries = read_dir(tmp.path(), false)?;
+        let entries = read_dir_with_stats(tmp.path(), false)?;
         let folder = entries
             .iter()
             .find(|entry| entry.name == "root")
