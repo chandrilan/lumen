@@ -523,7 +523,7 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
             let fields: Vec<&str> = line.split_whitespace().collect();
             let size_field = match kind {
                 ArchiveKind::Tar => fields.get(2),
-                ArchiveKind::Zip => fields.get(4),
+                ArchiveKind::Zip => fields.get(3),
             };
             let size = size_field
                 .and_then(|field| field.parse::<u64>().ok())
