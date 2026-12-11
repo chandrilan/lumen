@@ -952,13 +952,13 @@ mod tests {
     fn failed_cut_paste_keeps_unmoved_items_in_clipboard() -> io::Result<()> {
         let (tmp, mut app) = setup()?;
         press(&mut app, &[Key::Char('j'), Key::Char('x')]);
-        fs::remove_file(tmp.path().join("alpha.txt"))?;
+        fs::remove_file(tmp.path().join("beta.txt"))?;
         press(&mut app, &[Key::Char('p')]);
 
         let clipboard = app.clipboard.as_ref().ok_or_else(|| {
             io::Error::other("Fehlgeschlagener Verschiebevorgang verlor die Zwischenablage")
         })?;
-        assert_eq!(clipboard.paths, [tmp.path().join("alpha.txt")]);
+        assert_eq!(clipboard.paths, [tmp.path().join("beta.txt")]);
         assert!(clipboard.cut);
         Ok(())
     }

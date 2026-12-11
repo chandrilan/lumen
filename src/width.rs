@@ -149,6 +149,7 @@ mod tests {
         let family = "👨‍👩‍👧‍👦";
         assert_eq!(str_width(family), 2);
         assert_eq!(truncate(&format!("{family}x"), 2), "…");
-        assert_eq!(truncate(&format!("{family}x"), 3), format!("{family}…"));
+        assert_eq!(truncate(&format!("{family}x"), 3), format!("{family}x"));
+        assert_eq!(truncate(&format!("{family}xy"), 3), format!("{family}…"));
     }
 }
