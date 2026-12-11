@@ -113,7 +113,7 @@ impl Terminal {
         stdout.flush()
     }
 
-    pub fn run_nano(&mut self, path: &Path) -> io::Result<()> {
+    pub fn run_nano(&mut self, path: &Path, elevated: bool) -> io::Result<()> {
         terminal::disable_raw_mode()?;
         execute!(
             self.stdout,
@@ -122,7 +122,16 @@ impl Terminal {
             Show,
             LeaveAlternateScreen
         )?;
-        let result = Command::new("nano").arg(path).status();
+        let result = if elevated {
+            Command::new("sudo").arg("-v").status().and_then(|status| {
+                if !status.success() {
+                    return Err(io::Error::other("sudo-Authentifizierung abgebrochen"));
+                }
+                Command::new("sudo").arg("nano").arg(path).status()
+            })
+        } else {
+            Command::new("nano").arg(path).status()
+        };
         let restore = (|| {
             execute!(
                 self.stdout,
