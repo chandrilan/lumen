@@ -630,7 +630,10 @@ fn draw_help(buf: &mut Buffer) {
     const LINES: [(&str, &str); 27] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
-        ("→ l  Enter", "Ordner / Archiv öffnen, Text mit nano bearbeiten"),
+        (
+            "→ l  Enter",
+            "Ordner / Archiv öffnen, Text mit nano bearbeiten",
+        ),
         ("g G  Home End", "Anfang / Ende"),
         ("PgUp PgDn", "Seitenweise"),
         ("~  :", "Home-Ordner / Pfad direkt öffnen"),
