@@ -406,14 +406,6 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
                 muted,
             );
         }
-        Preview::Binary { size } => {
-            centered_note(
-                buf,
-                inner,
-                &format!("Binärdatei · {}", fs_ops::human_size(*size)),
-                muted,
-            );
-        }
         Preview::Hex { lines, size } => {
             let title = format!("Hexdump · {}", fs_ops::human_size(*size));
             centered_note(buf, Rect { h: 1, ..inner }, &title, muted);
