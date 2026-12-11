@@ -118,6 +118,10 @@ Lumen arbeitet mit den Rechten des aufrufenden Benutzers direkt auf dem lokalen 
 
 Weitere Informationen: [Sicherheitsmodell und Grenzen](docs/SICHERHEIT.md), [SECURITY.md](SECURITY.md).
 
+## Aktueller Funktionsumfang
+
+Archivdateien können derzeit noch nicht virtuell durchstöbert oder direkt gepackt/entpackt werden. Diese Funktion bleibt ausdrücklich offen; sie wird erst ergänzt, wenn Pfadvalidierung und Schutz vor Archive-Slip-/Symlink-Angriffen zuverlässig getestet sind.
+
 ## Qualität und Plattform
 
 Die CI prüft Lizenz-/Advisory-Metadaten, Formatierung, Clippy mit Warnungen als Fehler, Tests, Release-Build und die Mindest-Rust-Version 1.87. Die Test-Suite deckt unter anderem Dateisystemoperationen, Konfliktverhalten, Sortierung, Terminal-Key-Mapping, Unicode und Vorschau ab.
