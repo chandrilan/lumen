@@ -434,6 +434,9 @@ impl App {
             self.rebuild_view(keep);
             self.info("Ordnergrößen und Dateianzahlen aktiviert (Lazy-Cache für diese Sitzung)");
         } else {
+            if self.sort_mode == SortMode::Size {
+                self.sort_mode = SortMode::Name;
+            }
             for entry in &mut self.all {
                 if entry.is_dir && !entry.is_symlink {
                     entry.size = 0;
@@ -1448,8 +1451,9 @@ mod tests {
         fs::write(tmp.path().join("small/tiny.txt"), "x")?;
         fs::write(tmp.path().join("large/big.txt"), "0123456789")?;
         let mut app = App::new(tmp.path())?;
-        app.sort_mode = SortMode::Size;
-        app.rebuild_view(None);
+        assert!(!app.stats_enabled);
+        press(&mut app, &[Key::Char('s')]);
+        assert!(app.stats_enabled);
         assert_eq!(names(&app), ["large", "small"]);
         assert_eq!(app.entry_at(0).map(|entry| entry.size), Some(10));
         Ok(())
