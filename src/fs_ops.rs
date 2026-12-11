@@ -1505,10 +1505,14 @@ mod tests {
         fs::create_dir(&root)?;
         let file = root.join("payload.txt");
         fs::write(&file, "payload")?;
+        let mut original_permissions = fs::metadata(&file)?.permissions();
+        original_permissions.set_mode(0o4755);
+        fs::set_permissions(&file, original_permissions)?;
         make_archive_files_read_only(&root)?;
         let mode = fs::metadata(&file)?.permissions().mode();
         let directory_mode = fs::metadata(&root)?.permissions().mode();
         assert_eq!(mode & 0o222, 0);
+        assert_eq!(mode & 0o7000, 0);
         assert_eq!(directory_mode & 0o222, 0);
         make_archive_mount_writable(&root)?;
         fs::remove_dir_all(&root)?;
