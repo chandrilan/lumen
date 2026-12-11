@@ -138,16 +138,18 @@ impl Terminal {
             return;
         }
         let (stop, stopped) = mpsc::channel();
-        let worker = thread::spawn(move || loop {
-            match stopped.recv_timeout(Duration::from_secs(60)) {
-                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let _ = Command::new("sudo")
-                        .args(["-n", "-v"])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
+        let worker = thread::spawn(move || {
+            loop {
+                match stopped.recv_timeout(Duration::from_secs(60)) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let _ = Command::new("sudo")
+                            .args(["-n", "-v"])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                    }
                 }
             }
         });
