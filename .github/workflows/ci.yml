@@ -32,6 +32,7 @@ jobs:
       - name: Check dependency licenses and advisories
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
+          rust-version: "1.87"
           command: check
 
       - name: Check formatting
