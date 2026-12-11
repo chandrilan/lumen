@@ -472,7 +472,7 @@ impl App {
 
     fn update_preview(&mut self) {
         self.preview = match self.current() {
-            Some(entry) => Preview::load(&entry.path, self.show_hidden),
+            Some(entry) => Preview::load_entry(entry, self.show_hidden),
             None => Preview::None,
         };
     }
