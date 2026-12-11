@@ -419,7 +419,11 @@ pub fn add_to_archive(archive: &Path, source_dir: &Path, sources: &[PathBuf]) ->
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let stage = tempfile::Builder::new()
-        .suffix(if kind == ArchiveKind::Zip { ".zip" } else { ".tar" })
+        .suffix(if kind == ArchiveKind::Zip {
+            ".zip"
+        } else {
+            ".tar"
+        })
         .tempfile_in(parent)?;
     fs::copy(archive, stage.path())?;
     let mut command = match kind {
@@ -914,7 +918,6 @@ mod tests {
         assert!(add_to_archive(&archive, tmp.path(), std::slice::from_ref(&first)).is_err());
         Ok(())
     }
-
 
     #[test]
     fn zip_archive_accepts_new_entries() -> io::Result<()> {
