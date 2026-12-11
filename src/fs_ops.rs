@@ -999,6 +999,7 @@ fn add_to_archive_local(archive: &Path, source_dir: &Path, sources: &[PathBuf]) 
 }
 
 /// Liest ein Verzeichnis und berechnet zusätzlich rekursive Statistiken echter Ordner.
+#[cfg(test)]
 pub fn read_dir_with_stats(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     match read_dir_impl(path, show_hidden, true) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
