@@ -19,7 +19,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 ## Auf einen Blick
 
 - **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel, Pfadsprung und mehrere Tabs.
-- **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten fordert Lumen einmalig `sudo`-Authentifizierung für diesen Editorstart an.
+- **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten kann eine sitzungsweite Admin-Freigabe mit `!` aktiviert werden.
 - **Schneller Überblick:** Ordner zuerst, umschaltbare Sortierung nach Name, rekursiver Ordner-/Dateigröße oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status. Ordner zeigen zusätzlich die Gesamtzahl ihrer enthaltenen Elemente.
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
@@ -84,6 +84,7 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `Enter` | Ordner/Archiv öffnen oder Textdatei in `nano` bearbeiten |
 | `Ctrl-T` / `Tab` / `Ctrl-W` | Tab öffnen / wechseln / schließen |
 | `Ctrl-F` | Rekursiv in Dateiinhalten suchen |
+| `!` | Admin-Sitzung aktivieren; sudo-Ticket wird während der Sitzung erneuert |
 | `g` `G` / `Home` `End` | Zum Anfang / Ende |
 | `PgUp` `PgDn` | Seitenweise navigieren |
 | `Ctrl-U` `Ctrl-D` | Halbe Seite hoch / runter |
