@@ -877,6 +877,9 @@ impl App {
     }
 
     fn extract_current_archive(&mut self) {
+        if self.in_archive_mount(&self.cwd) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
         let Some(path) = self.current().map(|entry| entry.path.clone()) else {
             return;
         };
@@ -1088,6 +1091,9 @@ impl App {
 
     fn ask_delete(&mut self, permanent: bool) {
         let paths = self.targets();
+        if paths.iter().any(|path| self.in_archive_mount(path)) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
         if !paths.is_empty() {
             self.mode = Mode::Confirm(Confirm { permanent, paths });
         }
