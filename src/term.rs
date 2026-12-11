@@ -66,13 +66,15 @@ fn install_panic_hook() {
 #[derive(Debug)]
 struct SudoKeepalive {
     stop: mpsc::Sender<()>,
-    worker: JoinHandle<()>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl Drop for SudoKeepalive {
     fn drop(&mut self) {
         let _ = self.stop.send(());
-        let _ = self.worker.join();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -149,7 +151,10 @@ impl Terminal {
                 }
             }
         });
-        self.sudo_keepalive = Some(SudoKeepalive { stop, worker });
+        self.sudo_keepalive = Some(SudoKeepalive {
+            stop,
+            worker: Some(worker),
+        });
     }
 
     pub fn run_nano(&mut self, path: &Path, elevated: bool) -> io::Result<()> {
