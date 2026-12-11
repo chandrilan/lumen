@@ -1484,6 +1484,12 @@ mod tests {
     fn press(app: &mut App, keys: &[Key]) {
         for &key in keys {
             app.handle_key(key);
+            while app.background.is_some() {
+                app.poll_background();
+                if app.background.is_some() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
         }
     }
 

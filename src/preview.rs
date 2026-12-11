@@ -385,7 +385,8 @@ mod tests {
     fn json_preview_is_indented_and_preserves_escaped_strings() {
         let lines = pretty_json(r#"{"name":"a\"b","items":[1,2]}"#).expect("valid JSON");
         assert!(lines.iter().any(|line| line.contains("\"name\": ")));
-        assert!(lines.iter().any(|line| line.contains("[1")));
+        assert!(lines.iter().any(|line| line.trim() == "["));
+        assert!(lines.iter().any(|line| line.trim() == "1"));
     }
 
     #[test]
