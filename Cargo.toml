@@ -8,12 +8,11 @@ description = "Moderner Terminal-Dateimanager für Linux"
 
 [dependencies]
 crossterm = "0.29"
+tempfile = "3"
 rustix = { version = "1.1", features = ["fs"] }
 unicode-width = "0.2"
 unicode-segmentation = "1.12"
 
-[dev-dependencies]
-tempfile = "3"
 
 [lints.rust]
 unsafe_code = "deny"
