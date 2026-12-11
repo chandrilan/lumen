@@ -1,6 +1,6 @@
 //! Vorschau für die rechte Spalte: Ordnerinhalt oder Textanfang.
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 
 use crate::fs_ops::{self, Entry};
