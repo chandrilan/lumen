@@ -24,7 +24,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
 - **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
-- **Archive:** TAR- und ZIP-Inhalte direkt in der Vorschau ansehen, ohne sie zu entpacken; Archive entpacken, aus markierten Einträgen erstellen und Dateien zu bestehenden ZIP- bzw. unkomprimierten TAR-Archiven hinzufügen.
+- **Archive:** TAR- und ZIP-Archive mit `Enter` als schreibgeschützte Verzeichnisstruktur öffnen, verschachtelt navigieren und Dateien daraus kopieren; außerdem Archive entpacken, erstellen und zu bestehenden ZIP- bzw. unkomprimierten TAR-Archiven hinzufügen.
 - **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
 - **Schlank:** Rust-Binary, keine Runtime, keine Netzwerkverbindung und kein Hintergrunddienst.
 
@@ -80,8 +80,8 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | --- | --- |
 | `↑` `↓` / `j` `k` | Eintrag auswählen |
 | `←` `h` / `Backspace` | Übergeordneten Ordner öffnen |
-| `→` `l` | Ordner öffnen oder Datei mit Standardanwendung starten |
-| `Enter` | Textdatei in `nano` bearbeiten; andere Dateien mit Standardanwendung öffnen |
+| `→` `l` | Ordner oder Archiv öffnen; sonst Datei mit Standardanwendung starten |
+| `Enter` | Ordner/Archiv öffnen oder Textdatei in `nano` bearbeiten |
 | `Ctrl-T` / `Tab` / `Ctrl-W` | Tab öffnen / wechseln / schließen |
 | `Ctrl-F` | Rekursiv in Dateiinhalten suchen |
 | `g` `G` / `Home` `End` | Zum Anfang / Ende |
@@ -125,7 +125,7 @@ Weitere Informationen: [Sicherheitsmodell und Grenzen](docs/SICHERHEIT.md), [SEC
 
 ## Aktueller Funktionsumfang
 
-Archivdateien können derzeit noch nicht virtuell durchstöbert oder direkt gepackt/entpackt werden. Diese Funktion bleibt ausdrücklich offen; sie wird erst ergänzt, wenn Pfadvalidierung und Schutz vor Archive-Slip-/Symlink-Angriffen zuverlässig getestet sind.
+Archive werden in ein temporäres, schreibgeschütztes Verzeichnis eingebunden. Pfad-Traversal sowie Symlink-, Hardlink- und Spezialdatei-Einträge werden vor dem Entpacken abgewiesen. Die Inhalte lassen sich wie Ordner durchsuchen; ausgewählte Dateien können mit `y` kopiert und außerhalb des Archivs eingefügt werden.
 
 ## Qualität und Plattform
 
