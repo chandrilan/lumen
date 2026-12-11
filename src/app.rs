@@ -290,7 +290,11 @@ impl App {
     // ---- Ansicht ---------------------------------------------------------
 
     fn read_parent(&self) -> Vec<Entry> {
-        if let Some((mount, _)) = self.archive_mounts.iter().find(|(mount, _)| mount.root == self.cwd) {
+        if let Some((mount, _)) = self
+            .archive_mounts
+            .iter()
+            .find(|(mount, _)| mount.root == self.cwd)
+        {
             return fs_ops::read_dir(&mount.parent, self.show_hidden).unwrap_or_default();
         }
         self.cwd
@@ -301,7 +305,11 @@ impl App {
 
     /// Anzeige-Pfad: Archivname plus virtueller Unterpfad statt temporärem Mountpoint.
     pub fn display_cwd(&self) -> String {
-        if let Some((mount, _)) = self.archive_mounts.iter().find(|(mount, _)| self.cwd.starts_with(&mount.root)) {
+        if let Some((mount, _)) = self
+            .archive_mounts
+            .iter()
+            .find(|(mount, _)| self.cwd.starts_with(&mount.root)
+        {
             let relative = self.cwd.strip_prefix(&mount.root).unwrap_or(Path::new(""));
             return format!("{}::/{}", mount.archive.display(), relative.display());
         }
@@ -309,23 +317,41 @@ impl App {
     }
 
     fn in_archive_mount(&self, path: &Path) -> bool {
-        self.archive_mounts.iter().any(|(mount, _)| path.starts_with(&mount.root))
+        self.archive_mounts
+            .iter()
+            .any(|(mount, _)| path.starts_with(&mount.root))
     }
 
     fn mount_archive(&mut self, archive: PathBuf) {
         let parent = self.cwd.clone();
-        if archive.file_name().is_none() { return; }
+        if archive.file_name().is_none() {
+            return;
+        }
         let temp = match tempfile::TempDir::new() {
             Ok(temp) => temp,
             Err(error) => return self.fail(format!("Archiv-Mount: {}", fs_ops::describe(&error))),
         };
         if let Err(error) = fs_ops::extract_archive(&archive, temp.path()) {
-            return self.fail(format!("{}: {}", file_label(&archive), fs_ops::describe(&error)));
+            return self.fail(format!(
+                "{}: {}",
+                file_label(&archive),
+                fs_ops::describe(&error)
+            ));
         }
         let root = temp.path().to_path_buf();
-        self.archive_mounts.push((ArchiveMount { root: root.clone(), archive: archive.clone(), parent }, temp));
+        self.archive_mounts.push((
+            ArchiveMount {
+                root: root.clone(),
+                archive: archive.clone(),
+                parent,
+            },
+            temp,
+        ));
         self.change_dir(root, None);
-        self.info(format!("Archiv geöffnet: {} (schreibgeschützt)", file_label(&archive)));
+        self.info(format!(
+            "Archiv geöffnet: {} (schreibgeschützt)",
+            file_label(&archive)
+        ));
     }
 
     fn current_name(&self) -> Option<String> {
@@ -551,7 +577,11 @@ impl App {
     }
 
     fn go_up(&mut self) {
-        if let Some((mount, _)) = self.archive_mounts.iter().find(|(mount, _)| mount.root == self.cwd) {
+        if let Some((mount, _)) = self
+            .archive_mounts
+            .iter()
+            .find(|(mount, _)| mount.root == self.cwd)
+        {
             let parent = mount.parent.clone();
             let name = file_label(&mount.archive);
             self.change_dir(parent, Some(name));
@@ -988,7 +1018,8 @@ impl App {
     fn yank(&mut self, cut: bool) {
         let paths = self.targets();
         if cut && paths.iter().any(|path| self.in_archive_mount(path)) {
-            return self.fail("Einträge aus Archiven können nur kopiert, nicht ausgeschnitten werden");
+            return self
+                .fail("Einträge aus Archiven können nur kopiert, nicht ausgeschnitten werden");
         }
         if paths.is_empty() {
             return;
@@ -1141,7 +1172,11 @@ mod tests {
 
     #[test]
     fn archive_opens_as_virtual_directory_and_navigates_back() -> io::Result<()> {
-        if std::process::Command::new("tar").arg("--version").output().is_err() {
+        if std::process::Command::new("tar")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
             return Ok(());
         }
         let tmp = TempDir::new()?;
@@ -1149,15 +1184,20 @@ mod tests {
         fs::write(tmp.path().join("bundle/nested/file.txt"), "archive data")?;
         let archive = tmp.path().join("bundle.tar.gz");
         let output = std::process::Command::new("tar")
-            .arg("-czf").arg(&archive)
-            .arg("-C").arg(tmp.path())
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(tmp.path())
             .arg("bundle")
             .output()?;
         assert!(output.status.success());
 
         let mut app = App::new(tmp.path())?;
         let archive_index = (0..app.len())
-            .find(|&index| app.entry_at(index).is_some_and(|entry| entry.name == "bundle.tar.gz"))
+            .find(|&index| {
+                app.entry_at(index)
+                    .is_some_and(|entry| entry.name == "bundle.tar.gz")
+            })
             .ok_or_else(|| io::Error::other("Archiv fehlt in Dateiliste"))?;
         app.select(archive_index);
         press(&mut app, &[Key::Enter]);
@@ -1170,7 +1210,10 @@ mod tests {
         assert_eq!(names(&app), ["bundle"]);
         press(&mut app, &[Key::Left]);
         assert_eq!(app.cwd, tmp.path());
-        assert_eq!(app.current().map(|entry| entry.name.as_str()), Some("bundle.tar.gz"));
+        assert_eq!(
+            app.current().map(|entry| entry.name.as_str()),
+            Some("bundle.tar.gz")
+        );
         Ok(())
     }
 
@@ -1184,15 +1227,20 @@ mod tests {
         fs::write(tmp.path().join("bundle/file.txt"), "data")?;
         let archive = tmp.path().join("bundle.tar");
         let output = std::process::Command::new("tar")
-            .arg("-cf").arg(&archive)
-            .arg("-C").arg(tmp.path())
+            .arg("-cf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(tmp.path())
             .arg("bundle")
             .output()?;
         assert!(output.status.success());
 
         let mut app = App::new(tmp.path())?;
         let index = (0..app.len())
-            .find(|&index| app.entry_at(index).is_some_and(|entry| entry.name == "bundle.tar"))
+            .find(|&index| {
+                app.entry_at(index)
+                    .is_some_and(|entry| entry.name == "bundle.tar")
+            })
             .ok_or_else(|| io::Error::other("Archiv fehlt"))?;
         app.select(index);
         press(&mut app, &[Key::Enter, Key::Enter]);
