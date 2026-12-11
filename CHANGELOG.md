@@ -8,7 +8,7 @@ Erster stabiler Release-Kandidat der fokussierten Linux-Terminal-Dateiverwaltung
 
 ### Funktionen
 - Dreispaltige Dateiansicht mit adaptivem Layout für kleinere Terminals.
-- Natürliche Sortierung, Ordnerpriorität, Live-Filter und Anzeige versteckter Dateien.
+- Natürliche Sortierung, Ordnerpriorität, Live-Filter, Anzeige versteckter Dateien und direkter Pfadsprung (`:`).
 - Text-, Binär-, Leerdatei- und Ordner-Vorschau mit begrenzter Lesegröße.
 - Mehrfachauswahl, interne Zwischenablage, Kopieren, Ausschneiden, Einfügen und Verschieben.
 - Papierkorb-Integration über GIO sowie bestätigtes endgültiges Löschen.
