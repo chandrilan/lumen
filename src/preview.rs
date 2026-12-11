@@ -16,6 +16,7 @@ const TAB: &str = "    ";
 pub enum Preview {
     None,
     Dir { entries: Vec<Entry>, total: usize },
+    Archive { entries: Vec<String>, total: usize },
     Text { lines: Vec<String> },
     Binary { size: u64 },
     Empty,
@@ -34,6 +35,8 @@ impl Preview {
             Self::load_dir(path, show_hidden)
         } else if !meta.is_file() {
             Self::Error("Keine reguläre Datei".to_owned())
+        } else if fs_ops::archive_kind(path).is_some() {
+            Self::load_archive(path)
         } else if meta.len() == 0 {
             Self::Empty
         } else {
@@ -48,6 +51,17 @@ impl Preview {
                 let total = entries.len();
                 entries.truncate(MAX_ENTRIES);
                 Self::Dir { entries, total }
+            }
+            Err(error) => Self::Error(fs_ops::describe(&error)),
+        }
+    }
+
+    fn load_archive(path: &Path) -> Self {
+        match fs_ops::list_archive(path) {
+            Ok(mut entries) => {
+                let total = entries.len();
+                entries.truncate(MAX_ENTRIES);
+                Self::Archive { entries, total }
             }
             Err(error) => Self::Error(fs_ops::describe(&error)),
         }
@@ -98,6 +112,33 @@ mod tests {
             Preview::Text { lines } => assert_eq!(lines, ["eins", "    zwei", "drei"]),
             other => panic!("unerwartet: {other:?}"),
         }
+        Ok(())
+    }
+
+
+    #[test]
+    fn tar_archive_is_previewed_without_extraction() -> io::Result<()> {
+        if std::process::Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let source = tmp.path().join("source");
+        fs::create_dir(&source)?;
+        fs::write(source.join("inside.txt"), "archive content")?;
+        let archive = tmp.path().join("sample.tar.gz");
+        let output = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(tmp.path())
+            .arg("source")
+            .output()?;
+        assert!(output.status.success());
+        assert!(matches!(
+            Preview::load(&archive, false),
+            Preview::Archive { total: 2, .. }
+        ));
+        assert!(source.join("inside.txt").exists());
         Ok(())
     }
 
