@@ -4,6 +4,10 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 
 ## [1.1.0] – 2026-12-11
 
+- Directory tabs: `Ctrl-T` creates, `Tab` switches, `Ctrl-W` closes.
+- Text files open in nano on Enter; protected files trigger a one-shot sudo authentication flow.
+- Persistent favorites and sorting by name, size or modification time.
+
 ### Neu
 - Persistente Verzeichnis-Favoriten mit schnellem Weiterschalten.
 - Umschaltbare Sortierung nach Name, Größe und Änderungszeit (Ordner bleiben zuerst).
