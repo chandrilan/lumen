@@ -26,6 +26,7 @@ Dateinamen sind nicht vertrauenswürdige Eingabedaten. Die UI rendert Steuerzeic
 - Ein Copy-then-Remove über Dateisystemgrenzen ist keine einzelne atomare Transaktion.
 - Es gibt keine Undo-Historie für Dateioperationen.
 - Die Vorschau ist bewusst klein und kein sicherer Parser für beliebige Dokumentformate.
+- Archivdateien werden vor der Extraktion auf absolute Pfade, Traversal-Komponenten, doppelte Einträge, Links und Spezialdateien geprüft. Extraktionen sind auf 100.000 Einträge und 2 GiB entpackte Daten begrenzt. Virtuelle Archivansichten liegen in privaten temporären Verzeichnissen und sind schreibgeschützt.
 - Der externe Desktop-Handler, GIO und das Terminal selbst liegen außerhalb der Vertrauens- und Kontrollgrenze von Lumen.
 
 ## Meldung von Sicherheitsproblemen
