@@ -25,6 +25,7 @@ pub enum InputKind {
     NewDir,
     Filter,
     GoTo,
+    ContentSearch,
 }
 
 /// Sortierreihenfolge der Dateiliste.
@@ -131,6 +132,7 @@ pub struct App {
     pub sort_mode: SortMode,
     pub tabs: Vec<PathBuf>,
     pub active_tab: usize,
+    pub content_search: Option<String>,
     pub clipboard: Option<Clipboard>,
     pub mode: Mode,
     pub message: Option<Message>,
@@ -236,6 +238,7 @@ impl App {
             sort_mode: SortMode::Name,
             tabs: vec![cwd.clone()],
             active_tab: 0,
+            content_search: None,
             clipboard: None,
             mode: Mode::Normal,
             message: None,
@@ -430,6 +433,7 @@ impl App {
         match fs_ops::read_dir(&path, self.show_hidden) {
             Ok(entries) => {
                 self.cwd = path;
+                self.content_search = None;
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) { *tab = self.cwd.clone(); }
                 self.all = entries;
                 self.filter.clear();
@@ -507,6 +511,23 @@ impl App {
 
     /// Springt zu einem absoluten oder relativ zum aktuellen Ordner angegebenen Pfad.
     /// Bei einer Datei wird ihr Elternordner geöffnet und die Datei ausgewählt.
+    fn apply_content_search(&mut self, query: &str) {
+        if query.trim().is_empty() {
+            return self.fail("Bitte einen Suchbegriff eingeben");
+        }
+        match fs_ops::search_content(&self.cwd, query) {
+            Ok(entries) => {
+                let count = entries.len();
+                self.all = entries;
+                self.filter.clear();
+                self.content_search = Some(query.to_owned());
+                self.rebuild_view(None);
+                self.info(format!("{count} Treffer in Dateien für „{query}“ (Ctrl-F für neue Suche, Esc zurück)"));
+            }
+            Err(error) => self.fail(format!("Inhaltssuche: {}", fs_ops::describe(&error))),
+        }
+    }
+
     fn apply_goto(&mut self, value: &str) {
         let requested = if value == "~" {
             self.home.clone().unwrap_or_else(|| PathBuf::from(value))
@@ -615,6 +636,7 @@ impl App {
             Key::Char('f') => self.toggle_favorite(),
             Key::Char('F') => self.next_favorite(),
             Key::Char('s') => self.cycle_sort(),
+            Key::Ctrl('f') => self.mode = Mode::Input(Input::new(InputKind::ContentSearch, "")),
             Key::Ctrl('t') => self.new_tab(),
             Key::Ctrl('w') => self.close_tab(),
             Key::Tab => self.next_tab(),
@@ -651,7 +673,9 @@ impl App {
 
     /// Esc im Normalmodus hebt der Reihe nach Filter, Markierung und Zwischenablage auf.
     fn cancel(&mut self) {
-        if !self.filter.is_empty() {
+        if self.content_search.take().is_some() {
+            self.reload(None);
+        } else if !self.filter.is_empty() {
             self.set_filter(String::new());
         } else if !self.marks.is_empty() {
             self.marks.clear();
@@ -691,6 +715,7 @@ impl App {
         match &input.kind {
             InputKind::Filter => {}
             InputKind::GoTo => self.apply_goto(&name),
+            InputKind::ContentSearch => self.apply_content_search(&name),
             InputKind::Rename(old) => self.apply_rename(old, &name),
             InputKind::NewFile => self.apply_create(&name, false),
             InputKind::NewDir => self.apply_create(&name, true),
