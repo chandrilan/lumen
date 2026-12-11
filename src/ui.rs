@@ -414,6 +414,19 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
                 muted,
             );
         }
+        Preview::Hex { lines, size } => {
+            let title = format!("Hexdump · {}", fs_ops::human_size(*size));
+            centered_note(buf, Rect { h: 1, ..inner }, &title, muted);
+            for (row, line) in lines.iter().take(inner.h.saturating_sub(1)).enumerate() {
+                buf.put_str(
+                    inner.x + 1,
+                    inner.y + row + 1,
+                    line,
+                    Style::new(TEXT, BASE),
+                    inner.w.saturating_sub(2),
+                );
+            }
+        }
         Preview::Error(reason) => centered_note(buf, inner, reason, Style::new(RED, BASE)),
         Preview::Archive { entries, .. } => {
             for (row, entry) in entries.iter().take(inner.h).enumerate() {
