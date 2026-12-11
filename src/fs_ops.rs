@@ -248,12 +248,7 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
             copy_path(source, target)?;
             chown_to_invoker(target, true)
         }
-        "move" => {
-            let source = path(0)?;
-            let target = path(1)?;
-            move_path(source, target)?;
-            chown_to_invoker(target, true)
-        }
+        "move" => move_path(path(0)?, path(1)?),
         "remove" => remove_path(path(0)?),
         "extract" => extract_archive_as_invoker(path(0)?, path(1)?),
         "archive-create" => {
