@@ -18,7 +18,6 @@ pub enum Preview {
     Dir { entries: Vec<Entry>, total: usize },
     Archive { entries: Vec<String>, total: usize },
     Text { lines: Vec<String> },
-    Binary { size: u64 },
     Hex { lines: Vec<String>, size: u64 },
     Empty,
     Error(String),
