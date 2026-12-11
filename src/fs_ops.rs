@@ -235,7 +235,6 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
             .arg(destination)
             .arg("--no-same-owner")
             .arg("--keep-old-files")
-            .arg("--no-overwrite-dir")
             .output(),
         ArchiveKind::Zip => Command::new("unzip")
             .arg("-n")
