@@ -1386,7 +1386,10 @@ mod tests {
         fs::write(&file, "payload")?;
         make_archive_files_read_only(&root)?;
         let mode = fs::metadata(&file)?.permissions().mode();
+        let directory_mode = fs::metadata(&root)?.permissions().mode();
         assert_eq!(mode & 0o222, 0);
+        assert_eq!(directory_mode & 0o222, 0);
+        make_archive_mount_writable(&root)?;
         fs::remove_dir_all(&root)?;
         Ok(())
     }
