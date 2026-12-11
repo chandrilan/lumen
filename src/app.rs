@@ -22,6 +22,7 @@ pub enum InputKind {
     NewFile,
     NewDir,
     Filter,
+    GoTo,
 }
 
 /// Einzeiliges Eingabefeld in der unteren Zeile.
@@ -317,6 +318,32 @@ impl App {
         }
     }
 
+    /// Springt zu einem absoluten oder relativ zum aktuellen Ordner angegebenen Pfad.
+    /// Bei einer Datei wird ihr Elternordner geöffnet und die Datei ausgewählt.
+    fn apply_goto(&mut self, value: &str) {
+        let requested = if value == "~" {
+            self.home.clone().unwrap_or_else(|| PathBuf::from(value))
+        } else if let Some(rest) = value.strip_prefix("~/") {
+            self.home.as_ref().map_or_else(|| PathBuf::from(value), |home| home.join(rest))
+        } else {
+            let path = PathBuf::from(value);
+            if path.is_absolute() { path } else { self.cwd.join(path) }
+        };
+        let path = match requested.canonicalize() {
+            Ok(path) => path,
+            Err(error) => return self.fail(format!("{}: {}", requested.display(), fs_ops::describe(&error))),
+        };
+        if path.is_dir() {
+            self.change_dir(path, None);
+        } else if path.is_file() {
+            let Some(parent) = path.parent().map(Path::to_path_buf) else { return };
+            let name = file_label(&path);
+            self.change_dir(parent, Some(name));
+        } else {
+            self.fail(format!("Kein Ordner oder reguläre Datei: {}", path.display()));
+        }
+    }
+
     fn open_current(&mut self) {
         let Some(entry) = self.current() else { return };
         let (path, is_dir, name) = (entry.path.clone(), entry.is_dir, entry.name.clone());
@@ -364,6 +391,7 @@ impl App {
             Key::Left | Key::Char('h') | Key::Backspace => self.go_up(),
             Key::Right | Key::Char('l') | Key::Enter => self.open_current(),
             Key::Char('~') => self.go_home(),
+            Key::Char(':') => self.mode = Mode::Input(Input::new(InputKind::GoTo, &self.cwd.to_string_lossy())),
             Key::Char('.') => {
                 self.show_hidden = !self.show_hidden;
                 self.reload(None);
@@ -433,6 +461,7 @@ impl App {
         let name = input.value();
         match &input.kind {
             InputKind::Filter => {}
+            InputKind::GoTo => self.apply_goto(&name),
             InputKind::Rename(old) => self.apply_rename(old, &name),
             InputKind::NewFile => self.apply_create(&name, false),
             InputKind::NewDir => self.apply_create(&name, true),
@@ -668,6 +697,18 @@ mod tests {
         fs::write(tmp.path().join(".secret"), "s")?;
         let app = App::new(tmp.path())?;
         Ok((tmp, app))
+    }
+
+    #[test]
+    fn goto_path_opens_parent_and_selects_file() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        let target = app.cwd.join("dir/inner.txt");
+        app.handle_key(Key::Char(':'));
+        type_text(&mut app, &target.to_string_lossy());
+        app.handle_key(Key::Enter);
+        assert_eq!(app.cwd, target.parent().ok_or_else(|| io::Error::other("parent fehlt"))?);
+        assert_eq!(app.current().map(|entry| entry.name.as_str()), Some("inner.txt"));
+        Ok(())
     }
 
     #[test]
