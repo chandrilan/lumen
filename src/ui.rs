@@ -638,7 +638,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 28] = [
+    const LINES: [(&str, &str); 29] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
         (
@@ -655,6 +655,7 @@ fn draw_help(buf: &mut Buffer) {
         ("f / F", "Favorit setzen / nächsten Favoriten öffnen"),
         (".  /", "Versteckte Dateien / Namensfilter"),
         ("s", "Sortierung: Name / Größe / Änderung"),
+        ("i", "Rekursive Ordnergrößen/Anzahlen ein-/ausschalten"),
         ("Ctrl-F", "Rekursive Suche in Dateiinhalten (ripgrep)"),
         ("R  F5", "Neu laden"),
         ("Space", "Markieren"),
