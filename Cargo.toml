@@ -3,7 +3,8 @@ name = "lumen"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
-description = "Moderner Terminal-Dateimanager für Linux, komplett ohne Dependencies"
+license = "GPL-3.0-or-later"
+description = "Moderner Terminal-Dateimanager für Linux"
 
 [dependencies]
 
