@@ -1734,6 +1734,36 @@ mod tests {
     }
 
     #[test]
+    fn privileged_helper_trashes_into_the_callers_data_home() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let data_home = tmp.path().join("data");
+        fs::create_dir(&data_home)?;
+        let source = tmp.path().join("secret file.txt");
+        fs::write(&source, "trash payload")?;
+
+        super::privileged_helper(&[
+            OsString::from("trash"),
+            source.clone().into_os_string(),
+            data_home.clone().into_os_string(),
+        ])?;
+
+        assert!(!source.exists());
+        let files = data_home.join("Trash/files");
+        let info = data_home.join("Trash/info");
+        let trashed = fs::read_dir(&files)?
+            .next()
+            .ok_or_else(|| io::Error::other("Papierkorb-Datei fehlt"))??;
+        assert_eq!(fs::read_to_string(trashed.path())?, "trash payload");
+        let info_file = info.join(format!("{}.trashinfo", trashed.file_name().to_string_lossy()));
+        let contents = fs::read_to_string(info_file)?;
+        assert!(contents.contains("[Trash Info]"));
+        assert!(contents.contains("Path="));
+        assert!(contents.contains("secret%20file.txt"));
+        assert!(contents.contains("DeletionDate="));
+        Ok(())
+    }
+
+    #[test]
     fn privileged_listing_protocol_preserves_non_utf8_paths() {
         let path = b"/tmp/lumen-invalid-\xff";
         let fields: [&[u8]; 9] = [path, b"0", b"0", b"0", b"0", b"42", b"", b"", b"33188"];
