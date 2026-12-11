@@ -36,7 +36,7 @@ Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgeh
 - \`.\` schaltet versteckte Einträge (Dateinamen mit führendem Punkt) um.
 - \`R\` oder \`F5\` liest den Ordner neu ein, wenn andere Programme Dateien geändert haben.
 
-Der Filter sucht ohne Beachtung der Groß-/Kleinschreibung im angezeigten Namen. Er ist kein rekursiver Volltext- oder Dateiinhaltsindex. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`. Die Favoritenliste wird atomar aktualisiert; nicht mehr vorhandene Ordner werden beim Anspringen übersprungen. Die Sortierung gilt für die aktuelle Sitzung.
+Der Filter `/` sucht ohne Beachtung der Groß-/Kleinschreibung in Dateinamen des aktuellen Ordners. `Ctrl-F` startet zusätzlich eine rekursive Volltextsuche mit `ripgrep` (`rg`); Treffer werden als Dateiliste angezeigt. Die Suche ist case-insensitive, verwendet feste Zeichenfolgen und überspringt `.git`. `Esc` beendet die Trefferansicht und stellt den Ordner wieder her. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`. Die Favoritenliste wird atomar aktualisiert; nicht mehr vorhandene Ordner werden beim Anspringen übersprungen. Die Sortierung gilt für die aktuelle Sitzung.
 
 Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Home-Verzeichnis expandiert. Bei Eingabe eines Dateipfads öffnet Lumen den Elternordner und wählt die Datei aus.
 
