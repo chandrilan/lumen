@@ -24,7 +24,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
 - **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
-- **Archive:** TAR- und ZIP-Inhalte direkt in der Vorschau ansehen, ohne sie zu entpacken; Archive in den aktuellen Ordner entpacken oder aus markierten Einträgen erstellen.
+- **Archive:** TAR- und ZIP-Inhalte direkt in der Vorschau ansehen, ohne sie zu entpacken; Archive entpacken, aus markierten Einträgen erstellen und Dateien zu bestehenden ZIP- bzw. unkomprimierten TAR-Archiven hinzufügen.
 - **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
 - **Schlank:** Rust-Binary, keine Runtime, keine Netzwerkverbindung und kein Hintergrunddienst.
 
