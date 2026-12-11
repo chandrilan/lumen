@@ -457,7 +457,10 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
                 let trimmed = line.trim_start();
                 let style = if row == 0 {
                     Style::new(PEACH, BASE).bold()
-                } else if trimmed.starts_with('#') || trimmed.starts_with('{') || trimmed.starts_with('[') {
+                } else if trimmed.starts_with('#')
+                    || trimmed.starts_with('{')
+                    || trimmed.starts_with('[')
+                {
                     Style::new(LAVENDER, BASE)
                 } else {
                     Style::new(TEXT, BASE)

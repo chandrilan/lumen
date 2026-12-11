@@ -86,7 +86,9 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
     let mut dirty = true;
 
     loop {
-        if app.poll_background() || app.check_external_changes() { dirty = true; }
+        if app.poll_background() || app.check_external_changes() {
+            dirty = true;
+        }
         let size = term.size()?;
         if size != (width, height) {
             (width, height) = size;

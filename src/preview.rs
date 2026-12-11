@@ -105,25 +105,55 @@ impl Preview {
             };
         }
         let text = decode(&buf, actual_len > MAX_BYTES);
-        match path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        match path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("json") => Self::Structured {
                 title: "JSON".to_owned(),
-                lines: pretty_json(&text).unwrap_or_else(|| text.lines().take(MAX_LINES).map(str::to_owned).collect()),
+                lines: pretty_json(&text)
+                    .unwrap_or_else(|| text.lines().take(MAX_LINES).map(str::to_owned).collect()),
             },
             Some("csv" | "tsv") => {
-                let delimiter = if path.extension().and_then(|ext| ext.to_str()) == Some("tsv") { '\t' } else { ',' };
-                Self::Structured { title: "CSV".to_owned(), lines: format_delimited(&text, delimiter) }
+                let delimiter = if path.extension().and_then(|ext| ext.to_str()) == Some("tsv") {
+                    '\t'
+                } else {
+                    ','
+                };
+                Self::Structured {
+                    title: "CSV".to_owned(),
+                    lines: format_delimited(&text, delimiter),
+                }
             }
-            Some("toml") => Self::Structured { title: "TOML".to_owned(), lines: text.lines().take(MAX_LINES).map(|line| line.replace('\t', TAB)).collect() },
-            Some("yaml" | "yml") => Self::Structured { title: "YAML".to_owned(), lines: text.lines().take(MAX_LINES).map(|line| line.replace('\t', TAB)).collect() },
+            Some("toml") => Self::Structured {
+                title: "TOML".to_owned(),
+                lines: text
+                    .lines()
+                    .take(MAX_LINES)
+                    .map(|line| line.replace('\t', TAB))
+                    .collect(),
+            },
+            Some("yaml" | "yml") => Self::Structured {
+                title: "YAML".to_owned(),
+                lines: text
+                    .lines()
+                    .take(MAX_LINES)
+                    .map(|line| line.replace('\t', TAB))
+                    .collect(),
+            },
             _ => {
-                let lines = text.lines().take(MAX_LINES).map(|line| line.replace('\t', TAB)).collect();
+                let lines = text
+                    .lines()
+                    .take(MAX_LINES)
+                    .map(|line| line.replace('\t', TAB))
+                    .collect();
                 Self::Text { lines }
             }
         }
     }
 }
-
 
 /// Zeigt externe Metadaten an, sofern das passende optionale Systemwerkzeug vorhanden ist.
 fn metadata_preview(path: &Path) -> Option<Preview> {
@@ -131,24 +161,52 @@ fn metadata_preview(path: &Path) -> Option<Preview> {
     let (title, program, args): (&str, &str, Vec<&str>) = match ext.as_str() {
         "pdf" => ("PDF-Metadaten", "pdfinfo", vec![]),
         "mp3" | "m4a" | "flac" | "ogg" | "wav" | "opus" | "aac" => (
-            "Audio-Metadaten", "ffprobe",
-            vec!["-v", "error", "-show_entries", "format=duration,bit_rate:format_tags=title,artist,album", "-of", "default=noprint_wrappers=1"],
+            "Audio-Metadaten",
+            "ffprobe",
+            vec![
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration,bit_rate:format_tags=title,artist,album",
+                "-of",
+                "default=noprint_wrappers=1",
+            ],
         ),
         "mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v" => (
-            "Video-Metadaten", "ffprobe",
-            vec!["-v", "error", "-show_entries", "format=duration,bit_rate:stream=codec_type,codec_name,width,height", "-of", "default=noprint_wrappers=1"],
+            "Video-Metadaten",
+            "ffprobe",
+            vec![
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration,bit_rate:stream=codec_type,codec_name,width,height",
+                "-of",
+                "default=noprint_wrappers=1",
+            ],
         ),
         _ => return None,
     };
     let output = if program == "pdfinfo" {
-        std::process::Command::new(program).arg(path).output().ok()?
+        std::process::Command::new(program)
+            .arg(path)
+            .output()
+            .ok()?
     } else {
-        std::process::Command::new(program).args(args).arg(path).output().ok()?
+        std::process::Command::new(program)
+            .args(args)
+            .arg(path)
+            .output()
+            .ok()?
     };
-    if !output.status.success() { return None; }
+    if !output.status.success() {
+        return None;
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     let lines: Vec<String> = text.lines().take(MAX_LINES).map(str::to_owned).collect();
-    (!lines.is_empty()).then_some(Preview::Metadata { title: title.to_owned(), lines })
+    (!lines.is_empty()).then_some(Preview::Metadata {
+        title: title.to_owned(),
+        lines,
+    })
 }
 
 /// Einfache, begrenzte JSON-Einrückung; Zeichenketten und Escape-Sequenzen bleiben erhalten.
@@ -158,28 +216,49 @@ fn pretty_json(input: &str) -> Option<Vec<String>> {
     for ch in input.chars() {
         if quoted {
             out.push(ch);
-            if escaped { escaped = false; }
-            else if ch == '\\' { escaped = true; }
-            else if ch == '"' { quoted = false; }
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quoted = false;
+            }
             continue;
         }
         match ch {
-            '"' => { quoted = true; out.push(ch); }
-            '{' | '[' => { out.push(ch); depth += 1; out.push('\n'); out.push_str(&"  ".repeat(depth)); }
+            '"' => {
+                quoted = true;
+                out.push(ch);
+            }
+            '{' | '[' => {
+                out.push(ch);
+                depth += 1;
+                out.push('\n');
+                out.push_str(&"  ".repeat(depth));
+            }
             '}' | ']' => {
                 depth = depth.saturating_sub(1);
-                if !out.ends_with("  ") && !out.ends_with('\n') && !(out.ends_with('{') || out.ends_with('[')) {
+                if !out.ends_with("  ")
+                    && !out.ends_with('\n')
+                    && !(out.ends_with('{') || out.ends_with('['))
+                {
                     out.push('\n');
                     out.push_str(&"  ".repeat(depth));
                 }
                 out.push(ch);
             }
-            ',' => { out.push(ch); out.push('\n'); out.push_str(&"  ".repeat(depth)); }
+            ',' => {
+                out.push(ch);
+                out.push('\n');
+                out.push_str(&"  ".repeat(depth));
+            }
             ':' => out.push_str(": "),
             c if c.is_whitespace() => {}
             _ => out.push(ch),
         }
-        if out.lines().count() > MAX_LINES { break; }
+        if out.lines().count() > MAX_LINES {
+            break;
+        }
     }
     let lines: Vec<String> = out.lines().take(MAX_LINES).map(str::to_owned).collect();
     (!quoted && !lines.is_empty()).then_some(lines)
@@ -194,21 +273,37 @@ fn parse_delimited(input: &str, delimiter: char) -> Vec<Vec<String>> {
     let mut quoted = false;
     while let Some(ch) = chars.next() {
         match ch {
-            '"' if quoted && chars.peek() == Some(&'"') => { cell.push('"'); chars.next(); }
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
+            }
             '"' => quoted = !quoted,
-            c if c == delimiter && !quoted => { row.push(std::mem::take(&mut cell)); }
-            '\n' if !quoted => { row.push(std::mem::take(&mut cell)); rows.push(std::mem::take(&mut row)); if rows.len() >= MAX_LINES { break; } }
+            c if c == delimiter && !quoted => {
+                row.push(std::mem::take(&mut cell));
+            }
+            '\n' if !quoted => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+                if rows.len() >= MAX_LINES {
+                    break;
+                }
+            }
             '\r' if !quoted => {}
             _ => cell.push(ch),
         }
     }
-    if !cell.is_empty() || !row.is_empty() { row.push(cell); rows.push(row); }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
     rows
 }
 
 fn format_delimited(input: &str, delimiter: char) -> Vec<String> {
     let rows = parse_delimited(input, delimiter);
-    if rows.is_empty() { return Vec::new(); }
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0).min(12);
     let mut widths = vec![0usize; columns];
     for row in &rows {
@@ -216,14 +311,25 @@ fn format_delimited(input: &str, delimiter: char) -> Vec<String> {
             widths[i] = widths[i].max(cell.chars().count().min(32));
         }
     }
-    rows.iter().take(MAX_LINES).map(|row| {
-        let mut line = row.iter().take(columns).enumerate().map(|(i, cell)| {
-            let value: String = cell.chars().take(32).collect();
-            format!("{value:<width$}", width=widths[i])
-        }).collect::<Vec<_>>().join(" │ ");
-        if row.len() > columns { line.push_str(" │ …"); }
-        line
-    }).collect()
+    rows.iter()
+        .take(MAX_LINES)
+        .map(|row| {
+            let mut line = row
+                .iter()
+                .take(columns)
+                .enumerate()
+                .map(|(i, cell)| {
+                    let value: String = cell.chars().take(32).collect();
+                    format!("{value:<width$}", width = widths[i])
+                })
+                .collect::<Vec<_>>()
+                .join(" │ ");
+            if row.len() > columns {
+                line.push_str(" │ …");
+            }
+            line
+        })
+        .collect()
 }
 
 /// Erzeugt einen begrenzten Hexdump mit Offset, Bytes und druckbarer ASCII-Spalte.
@@ -274,7 +380,6 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use std::io;
-
 
     #[test]
     fn json_preview_is_indented_and_preserves_escaped_strings() {

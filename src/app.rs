@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -129,10 +129,12 @@ struct ArchiveMount {
     parent: PathBuf,
 }
 
-
 #[derive(Debug)]
 enum BackgroundEvent {
-    Progress { done: usize, current: String },
+    Progress {
+        done: usize,
+        current: String,
+    },
     Finished {
         done: usize,
         failed: Vec<(PathBuf, String)>,
@@ -1006,7 +1008,10 @@ impl App {
         }
         let mode = match u32::from_str_radix(value.trim(), 8) {
             Ok(mode) if mode <= 0o7777 => mode,
-            _ => return self.fail("Ungültiger Modus; erwartet wird eine Oktalzahl wie 0644 oder 0755"),
+            _ => {
+                return self
+                    .fail("Ungültiger Modus; erwartet wird eine Oktalzahl wie 0644 oder 0755");
+            }
         };
         match fs_ops::set_mode(path, mode) {
             Ok(()) => {
@@ -1246,14 +1251,27 @@ impl App {
             let mut failed = Vec::new();
             for (index, src) in paths.iter().enumerate() {
                 if worker_cancel.load(Ordering::Acquire) {
-                    failed.extend(paths[index..].iter().cloned().map(|path| (path, "Abgebrochen".to_owned())));
+                    failed.extend(
+                        paths[index..]
+                            .iter()
+                            .cloned()
+                            .map(|path| (path, "Abgebrochen".to_owned())),
+                    );
                     break;
                 }
-                let Some(name) = src.file_name() else { continue };
-                if cut && src.parent() == Some(destination.as_path()) { continue; }
+                let Some(name) = src.file_name() else {
+                    continue;
+                };
+                if cut && src.parent() == Some(destination.as_path()) {
+                    continue;
+                }
                 let is_dir = std::fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
                 let dest = fs_ops::unique_path(&destination, name, is_dir);
-                let result = if cut { fs_ops::move_path(src, &dest) } else { fs_ops::copy_path(src, &dest) };
+                let result = if cut {
+                    fs_ops::move_path(src, &dest)
+                } else {
+                    fs_ops::copy_path(src, &dest)
+                };
                 match result {
                     Ok(()) => done += 1,
                     Err(error) => failed.push((src.clone(), fs_ops::describe(&error))),
@@ -1262,16 +1280,23 @@ impl App {
                 let _ = sender.send(BackgroundEvent::Progress { done, current });
             }
             let _ = sender.send(BackgroundEvent::Finished {
-                done, failed, cut,
+                done,
+                failed,
+                cut,
                 verb: if cut { "verschoben" } else { "eingefügt" },
                 clear_marks: false,
             });
         });
         self.background = Some(BackgroundTask {
-            receiver, cancel, done: 0, total,
+            receiver,
+            cancel,
+            done: 0,
+            total,
             label: if cut { "Verschieben" } else { "Kopieren" }.to_owned(),
         });
-        self.info("Dateioperation im Hintergrund gestartet · Ctrl-X bricht nach aktuellem Schritt ab");
+        self.info(
+            "Dateioperation im Hintergrund gestartet · Ctrl-X bricht nach aktuellem Schritt ab",
+        );
     }
 
     fn cancel_background(&mut self) {
@@ -1283,7 +1308,10 @@ impl App {
 
     pub fn background_progress(&self) -> Option<String> {
         self.background.as_ref().map(|task| {
-            format!("{} {}/{} · Ctrl-X Abbruch", task.label, task.done, task.total)
+            format!(
+                "{} {}/{} · Ctrl-X Abbruch",
+                task.label, task.done, task.total
+            )
         })
     }
 
@@ -1304,13 +1332,19 @@ impl App {
     }
 
     pub fn poll_background(&mut self) -> bool {
-        let Some(task) = self.background.as_mut() else { return false };
+        let Some(task) = self.background.as_mut() else {
+            return false;
+        };
         let mut finished = None;
         loop {
             match task.receiver.try_recv() {
                 Ok(BackgroundEvent::Progress { done, current }) => {
                     task.done = done;
-                    task.label = format!("{} · {}", task.label.split(" · ").next().unwrap_or("Operation"), current);
+                    task.label = format!(
+                        "{} · {}",
+                        task.label.split(" · ").next().unwrap_or("Operation"),
+                        current
+                    );
                 }
                 Ok(event @ BackgroundEvent::Finished { .. }) => {
                     finished = Some(event);
@@ -1319,21 +1353,33 @@ impl App {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
-        let Some(BackgroundEvent::Finished { done, failed, cut, verb, clear_marks }) = finished else {
+        let Some(BackgroundEvent::Finished {
+            done,
+            failed,
+            cut,
+            verb,
+            clear_marks,
+        }) = finished
+        else {
             return false;
         };
         self.background = None;
         if cut {
             let remaining: Vec<PathBuf> = failed.iter().map(|(path, _)| path.clone()).collect();
-            if remaining.is_empty() { self.clipboard = None; }
-            else if let Some(clipboard) = self.clipboard.as_mut() { clipboard.paths = remaining; }
+            if remaining.is_empty() {
+                self.clipboard = None;
+            } else if let Some(clipboard) = self.clipboard.as_mut() {
+                clipboard.paths = remaining;
+            }
         }
         if clear_marks && !failed.iter().any(|(_, reason)| reason == "Abgebrochen") {
             self.marks.clear();
         }
         self.filter.clear();
         self.reload(None);
-        let first_error = failed.into_iter().find(|(_, reason)| reason != "Abgebrochen")
+        let first_error = failed
+            .into_iter()
+            .find(|(_, reason)| reason != "Abgebrochen")
             .map(|(path, reason)| format!("{}: {reason}", file_label(&path)));
         self.report(done, verb, first_error);
         true
@@ -1370,24 +1416,44 @@ impl App {
                     failed.extend(paths[index..].iter().cloned().map(|path| (path, "Abgebrochen".to_owned())));
                     break;
                 }
-                let result = if permanent { fs_ops::remove_path(path) } else { fs_ops::trash(path) };
+                let result = if permanent {
+                    fs_ops::remove_path(path)
+                } else {
+                    fs_ops::trash(path)
+                };
                 match result {
                     Ok(()) => done += 1,
                     Err(error) => failed.push((path.clone(), fs_ops::describe(&error))),
                 }
-                let _ = sender.send(BackgroundEvent::Progress { done, current: file_label(path) });
+                let _ = sender.send(BackgroundEvent::Progress {
+                    done,
+                    current: file_label(path),
+                });
             }
             let _ = sender.send(BackgroundEvent::Finished {
-                done, failed, cut: false,
-                verb: if permanent { "gelöscht" } else { "in den Papierkorb verschoben" },
+                done,
+                failed,
+                cut: false,
+                verb: if permanent {
+                    "gelöscht"
+                } else {
+                    "in den Papierkorb verschoben"
+                },
                 clear_marks: true,
             });
         });
         self.background = Some(BackgroundTask {
             receiver, cancel, done: 0, total,
-            label: if permanent { "Endgültig löschen" } else { "Papierkorb" }.to_owned(),
+            label: if permanent {
+                "Endgültig löschen"
+            } else {
+                "Papierkorb"
+            }
+            .to_owned(),
         });
-        self.info("Löschvorgang im Hintergrund gestartet · Ctrl-X bricht nach aktuellem Schritt ab");
+        self.info(
+            "Löschvorgang im Hintergrund gestartet · Ctrl-X bricht nach aktuellem Schritt ab",
+        );
     }
 
     /// Meldet das Ergebnis einer Sammeloperation.

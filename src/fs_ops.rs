@@ -250,9 +250,15 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
         }
         "rename" => rename(path(0)?, path(1)?),
         "chmod" => {
-            let mode = args.get(2).and_then(|value| value.to_str()).and_then(|value| u32::from_str_radix(value, 8).ok()).ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ungültiger Berechtigungsmodus"))?;
+            let mode = args
+                .get(2)
+                .and_then(|value| value.to_str())
+                .and_then(|value| u32::from_str_radix(value, 8).ok())
+                .ok_or_else(|| {
+                    io::Error::new(ErrorKind::InvalidInput, "ungültiger Berechtigungsmodus")
+                })?;
             set_mode(path(0)?, mode)
-        },
+        }
         "copy" => {
             let source = path(0)?;
             let target = path(1)?;
@@ -1314,14 +1320,23 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
 /// Setzt Unix-Modusbits ohne Symlinkziele zu verfolgen.
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     if mode > 0o7777 {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "ungültiger Berechtigungsmodus"));
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "ungültiger Berechtigungsmodus",
+        ));
     }
     let metadata = fs::symlink_metadata(path)?;
     if metadata.file_type().is_symlink() {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "Symlink-Berechtigungen können nicht geändert werden"));
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "Symlink-Berechtigungen können nicht geändert werden",
+        ));
     }
     if admin_session_active() {
-        return helper_unit("chmod", &[path.as_os_str(), OsStr::new(&format!("{mode:o}"))]);
+        return helper_unit(
+            "chmod",
+            &[path.as_os_str(), OsStr::new(&format!("{mode:o}"))],
+        );
     }
     let mut permissions = metadata.permissions();
     permissions.set_mode(mode);
