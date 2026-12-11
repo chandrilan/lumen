@@ -692,7 +692,7 @@ mod tests {
             .iter()
             .find(|entry| entry.path.file_name() == Some(raw_name))
             .ok_or_else(|| io::Error::other("Nicht-UTF-8-Dateiname fehlt"))?;
-        assert!(entry.name.contains('\\u{FFFD}'));
+        assert!(entry.name.contains('\u{FFFD}'));
         assert_eq!(fs::read_to_string(&entry.path)?, "content");
         Ok(())
     }
