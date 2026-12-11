@@ -14,6 +14,7 @@ use crate::preview::Preview;
 pub enum Action {
     Continue,
     Edit(PathBuf),
+    EditAsRoot(PathBuf),
     Quit,
 }
 
@@ -189,6 +190,10 @@ fn save_favorites(favorites: &HashSet<PathBuf>) -> io::Result<()> {
         writeln!(temp, "{path}")?;
     }
     temp.persist(&file).map(|_| ()).map_err(|error| error.error)
+}
+
+fn needs_elevation(path: &Path) -> bool {
+    std::fs::OpenOptions::new().write(true).open(path).is_err()
 }
 
 fn is_text_file(path: &Path) -> bool {
@@ -550,7 +555,11 @@ impl App {
             self.change_dir(path, None);
             Action::Continue
         } else if is_text_file(&path) {
-            Action::Edit(path)
+            if needs_elevation(&path) {
+                Action::EditAsRoot(path)
+            } else {
+                Action::Edit(path)
+            }
         } else {
             match fs_ops::open_detached(&path) {
                 Ok(()) => self.info(format!("Geöffnet: {name}")),
