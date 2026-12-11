@@ -951,6 +951,39 @@ mod tests {
     }
 
     #[test]
+    fn extraction_rejects_tar_path_traversal_before_writing() -> io::Result<()> {
+        if Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let source = tmp.path().join("source");
+        let destination = tmp.path().join("destination");
+        fs::create_dir(&source)?;
+        fs::create_dir(&destination)?;
+        fs::write(source.join("safe.txt"), "must not escape")?;
+        let archive = tmp.path().join("malicious.tar");
+        let output = Command::new("tar")
+            .arg("-cf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg("--transform=s|safe.txt|../escape.txt|")
+            .arg("--")
+            .arg("safe.txt")
+            .output()?;
+        if !output.status.success() {
+            return Ok(());
+        }
+
+        let error = extract_archive(&archive, &destination)
+            .expect_err("Traversal-Eintrag muss vor dem Entpacken abgewiesen werden");
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert!(!tmp.path().join("escape.txt").exists());
+        assert!(!destination.join("escape.txt").exists());
+        Ok(())
+    }
+
+    #[test]
     fn uncompressed_tar_archive_accepts_new_entries_without_duplicates() -> io::Result<()> {
         if Command::new("tar").arg("--version").output().is_err() {
             return Ok(());
