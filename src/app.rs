@@ -318,6 +318,9 @@ impl App {
     }
 
     fn mount_archive(&mut self, archive: PathBuf) {
+        if self.archive_mounts.len() >= 4 {
+            return self.fail("Maximal vier Archive können gleichzeitig geöffnet bleiben");
+        }
         let parent = self.cwd.clone();
         if archive.file_name().is_none() {
             return;
