@@ -1,0 +1,30 @@
+# Änderungsprotokoll
+
+Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog; Versionierung folgt Semantic Versioning.
+
+## [1.0.0] – 2026-12-11
+
+Erster stabiler Release-Kandidat der fokussierten Linux-Terminal-Dateiverwaltung.
+
+### Funktionen
+- Dreispaltige Dateiansicht mit adaptivem Layout für kleinere Terminals.
+- Natürliche Sortierung, Ordnerpriorität, Live-Filter und Anzeige versteckter Dateien.
+- Text-, Binär-, Leerdatei- und Ordner-Vorschau mit begrenzter Lesegröße.
+- Mehrfachauswahl, interne Zwischenablage, Kopieren, Ausschneiden, Einfügen und Verschieben.
+- Papierkorb-Integration über GIO sowie bestätigtes endgültiges Löschen.
+- Erstellen, Umbenennen und Öffnen über die Desktop-Standardanwendung.
+- Dateimetadaten, Rechte, Symlink- und Ausführbarkeitskennzeichnung.
+- Catppuccin-Mocha-Palette, Truecolor und differenzielles Terminal-Rendering.
+
+### Zuverlässigkeit und Sicherheit
+- Crossterm für Terminaleingabe und Terminalmodus; Wiederherstellung beim Beenden und bei Panics.
+- Atomare No-Replace-Operationen zum Schutz vorhandener Zieldateien.
+- Temporäre Staging-Dateien und -Verzeichnisse für Kopiervorgänge.
+- Symlink-sicheres rekursives Entfernen; Spezialdateien werden nicht als Textvorschau geöffnet.
+- Unicode-Graphem- und Zellbreitenbehandlung einschließlich Emoji und CJK.
+- Lizenz- und Advisory-Prüfungen sowie CI für Formatierung, Clippy, Tests, Release-Build und MSRV.
+
+### Dokumentation und Distribution
+- Deutsche Bedienungs-, Installations-, Architektur- und Sicherheitsdokumentation.
+- Release-Checkliste, Changelog, Manpage und Bash-Completion.
+- Linux-x86_64-Release-Automatisierung mit SHA-256-Prüfsummen.
