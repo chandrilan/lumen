@@ -427,10 +427,11 @@ impl App {
     fn toggle_directory_stats(&mut self) {
         self.stats_enabled = !self.stats_enabled;
         if self.stats_enabled {
+            let keep = self.current_name();
             let mut entries = std::mem::take(&mut self.all);
             self.apply_directory_stats(&mut entries);
             self.all = entries;
-            self.rebuild_view(self.current_name());
+            self.rebuild_view(keep);
             self.info("Ordnergrößen und Dateianzahlen aktiviert (Lazy-Cache für diese Sitzung)");
         } else {
             for entry in &mut self.all {
@@ -472,13 +473,13 @@ impl App {
             SortMode::Size => SortMode::Modified,
             SortMode::Modified => SortMode::Name,
         };
+        let keep = self.current_name();
         if self.sort_mode == SortMode::Size && !self.stats_enabled {
             self.stats_enabled = true;
             let mut entries = std::mem::take(&mut self.all);
             self.apply_directory_stats(&mut entries);
             self.all = entries;
         }
-        let keep = self.current_name();
         self.rebuild_view(keep);
         self.info(match self.sort_mode {
             SortMode::Name => "Sortierung: Name",
