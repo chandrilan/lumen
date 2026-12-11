@@ -1019,6 +1019,35 @@ mod tests {
     }
 
     #[test]
+    fn extraction_rejects_tar_symlinks_before_writing() -> io::Result<()> {
+        if Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let source = tmp.path().join("source");
+        let destination = tmp.path().join("destination");
+        fs::create_dir(&source)?;
+        fs::create_dir(&destination)?;
+        symlink("../../outside", source.join("link"))?;
+        let archive = tmp.path().join("symlink.tar");
+        let output = Command::new("tar")
+            .arg("-cf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg("--")
+            .arg("link")
+            .output()?;
+        assert!(output.status.success());
+
+        let error = extract_archive(&archive, &destination)
+            .expect_err("Symlink-Eintrag muss abgewiesen werden");
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert!(!destination.join("link").exists());
+        Ok(())
+    }
+
+    #[test]
     fn uncompressed_tar_archive_accepts_new_entries_without_duplicates() -> io::Result<()> {
         if Command::new("tar").arg("--version").output().is_err() {
             return Ok(());
