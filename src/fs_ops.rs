@@ -621,6 +621,49 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
     Ok(())
 }
 
+/// Verhindert, dass vorhandene Symlinks im Zielverzeichnis Archivpfade
+/// beim Entpacken aus dem Ziel heraus umleiten.
+fn validate_extraction_destination(destination: &Path, entries: &[String]) -> io::Result<()> {
+    let root = fs::symlink_metadata(destination)?;
+    if root.file_type().is_symlink() || !root.is_dir() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "Archivziel ist kein echtes Verzeichnis",
+        ));
+    }
+    for entry in entries {
+        let components: Vec<_> = Path::new(entry)
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(part) => Some(part),
+                _ => None,
+            })
+            .collect();
+        let mut current = destination.to_path_buf();
+        for (index, component) in components.iter().enumerate() {
+            current.push(component);
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(io::Error::new(
+                        ErrorKind::PermissionDenied,
+                        format!("Archivziel enthält einen Symlink: {}", current.display()),
+                    ));
+                }
+                Ok(metadata) if index + 1 < components.len() && !metadata.is_dir() => {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidInput,
+                        "Archivziel enthält eine nicht-Verzeichnis-Komponente",
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => break,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Entpackt ein Archiv in das Ziel, ohne vorhandene Dateien zu überschreiben.
 pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
     let kind = archive_kind(path)
@@ -632,10 +675,12 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
         return Err(error);
     }
 
-    // Vor dem Aufruf externer Entpacker alle sichtbaren Archivpfade prüfen.
-    // Sicherheitsfehler werden niemals durch einen Root-Retry übergangen.
-    list_archive(path)?;
+    // Vor dem Aufruf externer Entpacker alle sichtbaren Archivpfade und
+    // bereits vorhandenen Zielkomponenten prüfen. Sicherheitsfehler werden
+    // niemals durch einen Root-Retry übergangen.
+    let entries = list_archive(path)?;
     validate_archive_types(path, kind)?;
+    validate_extraction_destination(destination, &entries)?;
     match extract_archive_contents(path, destination, kind) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             helper_unit("extract", &[path.as_os_str(), destination.as_os_str()])
