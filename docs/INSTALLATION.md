@@ -99,3 +99,15 @@ rm ~/.local/bin/lumen
 \`\`\`
 
 Lumen legt keine Hintergrunddienste an und speichert keine dauerhaften Einstellungen. Es gibt daher keine zusätzliche Konfiguration zu entfernen.
+
+
+## Manpage und Bash-Completion
+
+Nach einem Quellcode-Checkout können die Hilfen direkt verwendet werden:
+
+\`\`\`sh
+man -l docs/lumen.1
+source completions/lumen.bash
+\`\`\`
+
+Für eine dauerhafte Bash-Completion kopiere \`completions/lumen.bash\` in ein von deiner Distribution geladenes Completion-Verzeichnis (beispielsweise \`~/.local/share/bash-completion/completions/lumen\`). Die Manpage kann systemweit nach \`/usr/local/share/man/man1/lumen.1\` installiert werden; danach gegebenenfalls \`mandb\` ausführen.
