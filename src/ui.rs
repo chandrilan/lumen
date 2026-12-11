@@ -571,6 +571,7 @@ fn draw_input(buf: &mut Buffer, y: usize, input: &Input) {
         InputKind::Filter => " Filter ",
         InputKind::GoTo => " Pfad öffnen ",
         InputKind::ContentSearch => " Inhalte suchen ",
+        InputKind::ArchiveCreate => " Archiv erstellen ",
     };
     let used = buf.put_str(1, y, label, Style::new(CRUST, MAUVE).bold(), width);
     let x = 1 + used + 1;
@@ -626,8 +627,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 26] = [
-        ("Navigation", ""),
+    const LINES: [(&str, &str); 25] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
         ("→ l  Enter", "Ordner öffnen / Text mit nano bearbeiten"),
@@ -639,22 +639,22 @@ fn draw_help(buf: &mut Buffer) {
             "Tabs öffnen / wechseln / schließen",
         ),
         ("f / F", "Favorit setzen / nächsten Favoriten öffnen"),
-        ("Ansicht", ""),
         (".  /", "Versteckte Dateien / Namensfilter"),
         ("s", "Sortierung: Name / Größe / Änderung"),
         ("Ctrl-F", "Rekursive Suche in Dateiinhalten (ripgrep)"),
         ("R  F5", "Neu laden"),
-        ("Dateien", ""),
         ("Space", "Markieren"),
         ("a", "Alle markieren"),
         ("y  x  p", "Kopieren · Ausschneiden · Einfügen"),
         ("d  D", "Papierkorb · Endgültig löschen"),
         ("r  F2", "Umbenennen"),
         ("n  N", "Neue Datei · Neuer Ordner"),
-        ("Sonstiges", ""),
         ("Esc", "Filter · Markierung aufheben"),
         ("?  F1", "Diese Hilfe"),
         ("q  Ctrl-C", "Beenden"),
+        ("Archive", ""),
+        ("e", "Archiv entpacken (ohne Überschreiben)"),
+        ("z", "Auswahl als TAR/ZIP archivieren"),
         ("", "Beliebige Taste schließt die Hilfe"),
     ];
     let (width, height) = (buf.width(), buf.height());
