@@ -172,7 +172,10 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
                 .unwrap_or(65_536);
             let metadata = fs::metadata(file_path)?;
             if !metadata.is_file() {
-                return Err(io::Error::new(ErrorKind::InvalidInput, "keine reguläre Datei"));
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "keine reguläre Datei",
+                ));
             }
             let file = File::open(file_path)?;
             let mut bytes = Vec::new();
@@ -1017,7 +1020,10 @@ pub fn read_file_prefix(path: &Path, max_bytes: u64) -> io::Result<(u64, Vec<u8>
     let read_local = || -> io::Result<(u64, Vec<u8>)> {
         let metadata = fs::metadata(path)?;
         if !metadata.is_file() {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "keine reguläre Datei"));
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "keine reguläre Datei",
+            ));
         }
         let file = File::open(path)?;
         let mut bytes = Vec::new();
