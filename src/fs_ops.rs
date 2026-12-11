@@ -168,8 +168,11 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
         }
         "read-file" => {
             let file_path = path(0)?;
-            let limit = args.get(2).and_then(|value| value.to_str())
-                .and_then(|value| value.parse::<u64>().ok()).unwrap_or(65_536);
+            let limit = args
+                .get(2)
+                .and_then(|value| value.to_str())
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(65_536);
             let metadata = fs::metadata(file_path)?;
             let file = File::open(file_path)?;
             let mut bytes = Vec::new();
@@ -397,7 +400,9 @@ pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
         && File::open(path).is_err_and(|error| error.kind() == ErrorKind::PermissionDenied)
     {
         let output = helper_output("list-archive", &[path.as_os_str()])?;
-        return output.stdout.split(|byte| *byte == 0)
+        return output
+            .stdout
+            .split(|byte| *byte == 0)
             .filter(|entry| !entry.is_empty())
             .map(|entry| {
                 String::from_utf8(entry.to_vec()).map_err(|_| {
@@ -1011,7 +1016,10 @@ pub fn read_file_prefix(path: &Path, max_bytes: u64) -> io::Result<(u64, Vec<u8>
             let limit = max_bytes.to_string();
             let output = helper_output("read-file", &[path.as_os_str(), OsStr::new(&limit)])?;
             if output.stdout.len() < 8 {
-                return Err(io::Error::new(ErrorKind::InvalidData, "ungültige Helfer-Antwort"));
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "ungültige Helfer-Antwort",
+                ));
             }
             let mut length = [0u8; 8];
             length.copy_from_slice(&output.stdout[..8]);
