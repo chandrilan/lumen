@@ -324,23 +324,40 @@ impl App {
         let requested = if value == "~" {
             self.home.clone().unwrap_or_else(|| PathBuf::from(value))
         } else if let Some(rest) = value.strip_prefix("~/") {
-            self.home.as_ref().map_or_else(|| PathBuf::from(value), |home| home.join(rest))
+            self.home
+                .as_ref()
+                .map_or_else(|| PathBuf::from(value), |home| home.join(rest))
         } else {
             let path = PathBuf::from(value);
-            if path.is_absolute() { path } else { self.cwd.join(path) }
+            if path.is_absolute() {
+                path
+            } else {
+                self.cwd.join(path)
+            }
         };
         let path = match requested.canonicalize() {
             Ok(path) => path,
-            Err(error) => return self.fail(format!("{}: {}", requested.display(), fs_ops::describe(&error))),
+            Err(error) => {
+                return self.fail(format!(
+                    "{}: {}",
+                    requested.display(),
+                    fs_ops::describe(&error)
+                ));
+            }
         };
         if path.is_dir() {
             self.change_dir(path, None);
         } else if path.is_file() {
-            let Some(parent) = path.parent().map(Path::to_path_buf) else { return };
+            let Some(parent) = path.parent().map(Path::to_path_buf) else {
+                return;
+            };
             let name = file_label(&path);
             self.change_dir(parent, Some(name));
         } else {
-            self.fail(format!("Kein Ordner oder reguläre Datei: {}", path.display()));
+            self.fail(format!(
+                "Kein Ordner oder reguläre Datei: {}",
+                path.display()
+            ));
         }
     }
 
@@ -391,7 +408,9 @@ impl App {
             Key::Left | Key::Char('h') | Key::Backspace => self.go_up(),
             Key::Right | Key::Char('l') | Key::Enter => self.open_current(),
             Key::Char('~') => self.go_home(),
-            Key::Char(':') => self.mode = Mode::Input(Input::new(InputKind::GoTo, &self.cwd.to_string_lossy())),
+            Key::Char(':') => {
+                self.mode = Mode::Input(Input::new(InputKind::GoTo, &self.cwd.to_string_lossy()))
+            }
             Key::Char('.') => {
                 self.show_hidden = !self.show_hidden;
                 self.reload(None);
@@ -706,8 +725,16 @@ mod tests {
         app.handle_key(Key::Char(':'));
         type_text(&mut app, &target.to_string_lossy());
         app.handle_key(Key::Enter);
-        assert_eq!(app.cwd, target.parent().ok_or_else(|| io::Error::other("parent fehlt"))?);
-        assert_eq!(app.current().map(|entry| entry.name.as_str()), Some("inner.txt"));
+        assert_eq!(
+            app.cwd,
+            target
+                .parent()
+                .ok_or_else(|| io::Error::other("parent fehlt"))?
+        );
+        assert_eq!(
+            app.current().map(|entry| entry.name.as_str()),
+            Some("inner.txt")
+        );
         Ok(())
     }
 
