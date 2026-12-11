@@ -25,7 +25,7 @@ Ein schlanker, moderner Terminal-Dateimanager für Linux – geschrieben in Rust
 - `xdg-open` zum Öffnen von Dateien mit der Standardanwendung
 - `gio` für die Papierkorb-Funktion (unter Fedora Bestandteil des Pakets `glib2`)
 
-Rust-Abhängigkeiten werden bewusst ausgewählt und auf Wartbarkeit, Sicherheit und Lizenzkompatibilität geprüft. Die genannten Systemprogramme werden nur für die jeweiligen Integrationen benötigt.
+Rust-Abhängigkeiten werden bewusst ausgewählt und auf Wartbarkeit, Sicherheit und Lizenzkompatibilität geprüft. Crossterm übernimmt Terminalsteuerung und Eingabeereignisse, rustix stellt atomare Linux-Dateisystemoperationen bereit, unicode-width und unicode-segmentation behandeln Unicode-Zellbreiten und Grapheme. tempfile isoliert Dateisystemtests. cargo-deny prüft Lizenzmetadaten und bekannte Sicherheitswarnungen. Die genannten Systemprogramme werden nur für die jeweiligen Integrationen benötigt.
 
 ## Bauen und starten
 
