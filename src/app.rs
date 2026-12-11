@@ -1225,7 +1225,11 @@ mod tests {
 
     #[test]
     fn archive_mount_rejects_mutating_operations() -> io::Result<()> {
-        if std::process::Command::new("tar").arg("--version").output().is_err() {
+        if std::process::Command::new("tar")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
             return Ok(());
         }
         let tmp = TempDir::new()?;
