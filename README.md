@@ -1,6 +1,6 @@
 # lumen
 
-Ein schlanker, moderner Terminal-Dateimanager für Linux – geschrieben in Rust und ohne externe Cargo-Dependencies. Lumen bietet eine dreispaltige Dateiansicht mit Vorschau, schnelle Navigation und grundlegende Dateioperationen direkt im Terminal.
+Ein schlanker, moderner Terminal-Dateimanager für Linux – geschrieben in Rust mit sorgfältig ausgewählten, etablierten Crates. Lumen bietet eine dreispaltige Dateiansicht mit Vorschau, schnelle Navigation und grundlegende Dateioperationen direkt im Terminal.
 
 > **Status:** frühe Entwicklung (Version 0.1.0). Verhalten und Tastenkürzel können sich noch ändern.
 
@@ -25,7 +25,7 @@ Ein schlanker, moderner Terminal-Dateimanager für Linux – geschrieben in Rust
 - `xdg-open` zum Öffnen von Dateien mit der Standardanwendung
 - `gio` für die Papierkorb-Funktion (unter Fedora Bestandteil des Pakets `glib2`)
 
-Lumen hat keine externen Rust-Crate-Abhängigkeiten. Die genannten Systemprogramme werden nur für die jeweiligen Integrationen benötigt.
+Rust-Abhängigkeiten werden bewusst ausgewählt und auf Wartbarkeit, Sicherheit und Lizenzkompatibilität geprüft. Die genannten Systemprogramme werden nur für die jeweiligen Integrationen benötigt.
 
 ## Bauen und starten
 
@@ -114,4 +114,4 @@ Bitte keine Zugangsdaten, privaten Schlüssel, persönlichen Konfigurationen ode
 
 ## Lizenz
 
-Für dieses Repository ist derzeit keine Lizenzdatei hinterlegt. Bis eine Lizenz ergänzt wird, gelten die standardmäßigen urheberrechtlichen Beschränkungen; eine öffentliche GitHub-Sichtbarkeit bedeutet nicht automatisch, dass der Code frei weiterverwendet werden darf.
+Lumen steht unter der **GNU General Public License v3.0 oder einer späteren Version (GPL-3.0-or-later)**. Der vollständige Lizenztext liegt in [`LICENSE`](LICENSE). Abgeleitete und weitergegebene Versionen müssen die Freiheit der Nutzer unter den Bedingungen der GPL erhalten. Die Lizenz erlaubt ausdrücklich auch kommerzielle Nutzung und den Verkauf von Kopien; sie verlangt bei Weitergabe eines abgeleiteten Gesamtwerks unter anderem die Bereitstellung des entsprechenden Quellcodes unter GPL.
