@@ -5,13 +5,14 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::iter::Peekable;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::str::Chars;
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static ADMIN_SESSION: AtomicBool = AtomicBool::new(false);
@@ -23,6 +24,140 @@ pub fn set_admin_session(enabled: bool) {
 
 fn admin_session_active() -> bool {
     ADMIN_SESSION.load(Ordering::Acquire)
+}
+
+fn helper_output(operation: &str, args: &[&OsStr]) -> io::Result<Output> {
+    if !admin_session_active() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "Admin-Sitzung nicht aktiviert (Taste !)",
+        ));
+    }
+    let executable = std::env::current_exe()?;
+    let output = Command::new("sudo")
+        .arg("-n")
+        .arg("--")
+        .arg(executable)
+        .arg("--privileged-helper")
+        .arg(operation)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()?;
+    if output.status.success() {
+        Ok(output)
+    } else {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            if message.is_empty() {
+                "privilegierte Operation fehlgeschlagen".to_owned()
+            } else {
+                message
+            },
+        ))
+    }
+}
+
+fn helper_unit(operation: &str, args: &[&OsStr]) -> io::Result<()> {
+    helper_output(operation, args).map(|_| ())
+}
+
+fn encode_entries(entries: &[Entry]) -> io::Result<()> {
+    let stdout = io::stdout();
+    let mut output = stdout.lock();
+    for entry in entries {
+        let path = entry.path.as_os_str().as_bytes();
+        let fields = [
+            path.to_vec(),
+            vec![u8::from(entry.is_dir)],
+            vec![u8::from(entry.is_symlink)],
+            vec![u8::from(entry.is_broken)],
+            vec![u8::from(entry.is_executable)],
+            entry.size.to_string().into_bytes(),
+            entry.directory_items.map_or_else(Vec::new, |value| value.to_string().into_bytes()),
+            entry.modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map_or_else(Vec::new, |duration| duration.as_secs().to_string().into_bytes()),
+            entry.mode.to_string().into_bytes(),
+        ];
+        for field in fields {
+            output.write_all(&field)?;
+            output.write_all(&[0])?;
+        }
+    }
+    output.flush()
+}
+
+fn decode_entries(output: &[u8]) -> Vec<Entry> {
+    let fields: Vec<&[u8]> = output.split(|byte| *byte == 0).collect();
+    let mut entries = Vec::new();
+    for record in fields.chunks_exact(9) {
+        if record[0].is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(OsString::from_vec(record[0].to_vec()));
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let number = |field: &[u8]| {
+            std::str::from_utf8(field).ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(0)
+        };
+        let flag = |field: &[u8]| field == [1];
+        entries.push(Entry {
+            name,
+            path,
+            is_dir: flag(record[1]),
+            is_symlink: flag(record[2]),
+            is_broken: flag(record[3]),
+            is_executable: flag(record[4]),
+            size: number(record[5]),
+            directory_items: if record[6].is_empty() { None } else { Some(number(record[6]) as usize) },
+            modified: if record[7].is_empty() { None } else { Some(UNIX_EPOCH + Duration::from_secs(number(record[7]))) },
+            mode: number(record[8]) as u32,
+        });
+    }
+    entries
+}
+
+/// Privilegierter Einstiegspunkt. Argumente bleiben OsString, damit
+/// Nicht-UTF-8-Pfade verlustfrei übertragen werden.
+pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
+    let operation = args.first().and_then(|arg| arg.to_str()).ok_or_else(|| {
+        io::Error::new(ErrorKind::InvalidInput, "privilegierte Operation fehlt")
+    })?;
+    let path = |index: usize| -> io::Result<&Path> {
+        args.get(index + 1).map(Path::new).ok_or_else(|| {
+            io::Error::new(ErrorKind::InvalidInput, "Pfadargument fehlt")
+        })
+    };
+    match operation {
+        "list" => {
+            let directory = path(0)?;
+            let show_hidden = args.get(2).is_some_and(|value| value == "1");
+            let with_stats = args.get(3).is_some_and(|value| value == "1");
+            encode_entries(&read_dir_impl(directory, show_hidden, with_stats)?)
+        }
+        "create-file" => create_file(path(0)?),
+        "create-dir" => create_dir(path(0)?),
+        "rename" => rename(path(0)?, path(1)?),
+        "copy" => copy_path(path(0)?, path(1)?),
+        "move" => move_path(path(0)?, path(1)?),
+        "remove" => remove_path(path(0)?),
+        "extract" => extract_archive(path(0)?, path(1)?),
+        "archive-create" => {
+            let destination = path(0)?;
+            let source_dir = path(1)?;
+            let sources = args.iter().skip(3).map(PathBuf::from).collect::<Vec<_>>();
+            create_archive(destination, source_dir, &sources)
+        }
+        "archive-add" => {
+            let archive = path(0)?;
+            let source_dir = path(1)?;
+            let sources = args.iter().skip(3).map(PathBuf::from).collect::<Vec<_>>();
+            add_to_archive(archive, source_dir, &sources)
+        }
+        _ => Err(io::Error::new(ErrorKind::InvalidInput, "unbekannte privilegierte Operation")),
+    }
 }
 
 /// Ein Eintrag in einem Verzeichnis.
