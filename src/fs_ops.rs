@@ -354,16 +354,11 @@ pub fn create_archive(
     rename(&staged_archive, destination)
 }
 
-
 /// Fügt Einträge zu einem bestehenden ZIP- oder unkomprimierten TAR-Archiv hinzu.
 ///
 /// Vorhandene Archivpfade werden nicht überschrieben. Änderungen werden in einer
 /// temporären Kopie vorbereitet und erst nach erfolgreichem Abschluss atomar ersetzt.
-pub fn add_to_archive(
-    archive: &Path,
-    source_dir: &Path,
-    sources: &[PathBuf],
-) -> io::Result<()> {
+pub fn add_to_archive(archive: &Path, source_dir: &Path, sources: &[PathBuf]) -> io::Result<()> {
     if sources.is_empty() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -423,7 +418,9 @@ pub fn add_to_archive(
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let stage = tempfile::NamedTempFile::new_in(parent)?;
+    let stage = tempfile::Builder::new()
+        .suffix(if kind == ArchiveKind::Zip { ".zip" } else { ".tar" })
+        .tempfile_in(parent)?;
     fs::copy(archive, stage.path())?;
     let mut command = match kind {
         ArchiveKind::Zip => {
@@ -898,7 +895,6 @@ mod tests {
         Ok(())
     }
 
-
     #[test]
     fn uncompressed_tar_archive_accepts_new_entries_without_duplicates() -> io::Result<()> {
         if Command::new("tar").arg("--version").output().is_err() {
@@ -916,6 +912,28 @@ mod tests {
         assert!(entries.iter().any(|entry| entry == "first.txt"));
         assert!(entries.iter().any(|entry| entry == "second.txt"));
         assert!(add_to_archive(&archive, tmp.path(), std::slice::from_ref(&first)).is_err());
+        Ok(())
+    }
+
+
+    #[test]
+    fn zip_archive_accepts_new_entries() -> io::Result<()> {
+        if Command::new("zip").arg("-v").output().is_err()
+            || Command::new("unzip").arg("-v").output().is_err()
+        {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let first = tmp.path().join("first.txt");
+        let second = tmp.path().join("second.txt");
+        fs::write(&first, "one")?;
+        fs::write(&second, "two")?;
+        let archive = tmp.path().join("bundle.zip");
+        create_archive(&archive, tmp.path(), std::slice::from_ref(&first))?;
+        add_to_archive(&archive, tmp.path(), std::slice::from_ref(&second))?;
+        let entries = list_archive(&archive)?;
+        assert!(entries.iter().any(|entry| entry == "first.txt"));
+        assert!(entries.iter().any(|entry| entry == "second.txt"));
         Ok(())
     }
 
