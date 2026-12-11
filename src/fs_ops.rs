@@ -165,9 +165,12 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
         }
         if let Some(mut entry) = Entry::from_path(item.path(), name) {
             if entry.is_dir && !entry.is_symlink {
-                if let Ok((bytes, count)) = directory_stats(&entry.path) {
-                    entry.size = bytes;
-                    entry.directory_items = Some(count);
+                match directory_stats(&entry.path) {
+                    Ok((bytes, count)) => {
+                        entry.size = bytes;
+                        entry.directory_items = Some(count);
+                    }
+                    Err(_) => entry.size = 0,
                 }
             }
             entries.push(entry);
@@ -181,29 +184,23 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
 /// Ermittelt die rekursive Nutzdatenmenge und Elementanzahl eines Verzeichnisses.
 ///
 /// Es werden alle Einträge einschließlich versteckter Dateien gezählt. Symlinks
-/// zählen als ein Eintrag, ihre Ziele werden jedoch niemals verfolgt. Nicht
-/// lesbare Unterverzeichnisse führen zu einer Teilstatistik statt zum Abbruch.
+/// zählen als ein Eintrag, ihre Ziele werden jedoch niemals verfolgt. Ist ein
+/// Unterverzeichnis nicht lesbar, wird die Statistik als nicht verfügbar markiert.
 pub fn directory_stats(root: &Path) -> io::Result<(u64, usize)> {
     let mut pending = vec![root.to_path_buf()];
     let (mut bytes, mut count) = (0u64, 0usize);
     while let Some(directory) = pending.pop() {
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if directory != root && error.kind() == ErrorKind::PermissionDenied => continue,
-            Err(error) => return Err(error),
-        };
-        for item in entries {
-            let item = match item {
-                Ok(item) => item,
-                Err(_) => continue,
-            };
-            let metadata = match fs::symlink_metadata(item.path()) {
+        for item in fs::read_dir(&directory)? {
+            let item = item?;
+            let path = item.path();
+            let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) => metadata,
-                Err(_) => continue,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
             };
             count = count.saturating_add(1);
             if metadata.is_dir() {
-                pending.push(item.path());
+                pending.push(path);
             } else if metadata.is_file() {
                 bytes = bytes.saturating_add(metadata.len());
             }
