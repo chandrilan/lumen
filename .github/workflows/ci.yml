@@ -54,7 +54,7 @@ jobs:
 
       - name: Smoke-test CLI
         run: |
-          test "$(target/release/lumen --version)" = "lumen 1.0.0"
+          test "$(target/release/lumen --version)" = "lumen 1.1.0"
           target/release/lumen --help >/dev/null
 
       - name: Commit resolved Cargo.lock on main
