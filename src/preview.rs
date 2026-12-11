@@ -1,5 +1,6 @@
 //! Vorschau für die rechte Spalte: Ordnerinhalt oder Textanfang.
 
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
 
