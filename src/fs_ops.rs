@@ -200,6 +200,12 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
             let with_stats = args.get(3).is_some_and(|value| value == "1");
             encode_entries(&read_dir_impl(directory, show_hidden, with_stats)?)
         }
+        "search" => {
+            let query = args.get(2).and_then(|value| value.to_str()).ok_or_else(|| {
+                io::Error::new(ErrorKind::InvalidInput, "Suchbegriff fehlt")
+            })?;
+            encode_entries(&search_content_local(path(0)?, query)?)
+        }
         "list-archive" => {
             let entries = list_archive_local(path(0)?)?;
             let stdout = io::stdout();
@@ -355,6 +361,20 @@ impl Entry {
 /// Sucht mit ripgrep rekursiv in Textdateien. Dateinamen werden NUL-getrennt
 /// übertragen, damit auch Zeilenumbrüche und Nicht-UTF-8-Pfade erhalten bleiben.
 pub fn search_content(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
+    match search_content_local(root, query) {
+        Err(error)
+            if admin_session_active()
+                && error.to_string().to_ascii_lowercase().contains("permission denied") =>
+        {
+            let query = OsStr::new(query);
+            let output = helper_output("search", &[root.as_os_str(), query])?;
+            Ok(decode_entries(&output.stdout))
+        }
+        result => result,
+    }
+}
+
+fn search_content_local(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
     use std::os::unix::ffi::OsStringExt;
 
     let output = Command::new("rg")
