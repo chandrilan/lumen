@@ -11,9 +11,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::str::Chars;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 static ADMIN_SESSION: AtomicBool = AtomicBool::new(false);
 
@@ -74,9 +74,15 @@ fn encode_entries(entries: &[Entry]) -> io::Result<()> {
             vec![u8::from(entry.is_broken)],
             vec![u8::from(entry.is_executable)],
             entry.size.to_string().into_bytes(),
-            entry.directory_items.map_or_else(Vec::new, |value| value.to_string().into_bytes()),
-            entry.modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or_else(Vec::new, |duration| duration.as_secs().to_string().into_bytes()),
+            entry
+                .directory_items
+                .map_or_else(Vec::new, |value| value.to_string().into_bytes()),
+            entry
+                .modified
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map_or_else(Vec::new, |duration| {
+                    duration.as_secs().to_string().into_bytes()
+                }),
             entry.mode.to_string().into_bytes(),
         ];
         for field in fields {
@@ -100,7 +106,10 @@ fn decode_entries(output: &[u8]) -> Vec<Entry> {
             |name| name.to_string_lossy().into_owned(),
         );
         let number = |field: &[u8]| {
-            std::str::from_utf8(field).ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(0)
+            std::str::from_utf8(field)
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0)
         };
         let flag = |field: &[u8]| field == [1];
         entries.push(Entry {
@@ -111,8 +120,16 @@ fn decode_entries(output: &[u8]) -> Vec<Entry> {
             is_broken: flag(record[3]),
             is_executable: flag(record[4]),
             size: number(record[5]),
-            directory_items: if record[6].is_empty() { None } else { Some(number(record[6]) as usize) },
-            modified: if record[7].is_empty() { None } else { Some(UNIX_EPOCH + Duration::from_secs(number(record[7]))) },
+            directory_items: if record[6].is_empty() {
+                None
+            } else {
+                Some(number(record[6]) as usize)
+            },
+            modified: if record[7].is_empty() {
+                None
+            } else {
+                Some(UNIX_EPOCH + Duration::from_secs(number(record[7])))
+            },
             mode: number(record[8]) as u32,
         });
     }
@@ -122,13 +139,14 @@ fn decode_entries(output: &[u8]) -> Vec<Entry> {
 /// Privilegierter Einstiegspunkt. Argumente bleiben OsString, damit
 /// Nicht-UTF-8-Pfade verlustfrei übertragen werden.
 pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
-    let operation = args.first().and_then(|arg| arg.to_str()).ok_or_else(|| {
-        io::Error::new(ErrorKind::InvalidInput, "privilegierte Operation fehlt")
-    })?;
+    let operation = args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "privilegierte Operation fehlt"))?;
     let path = |index: usize| -> io::Result<&Path> {
-        args.get(index + 1).map(Path::new).ok_or_else(|| {
-            io::Error::new(ErrorKind::InvalidInput, "Pfadargument fehlt")
-        })
+        args.get(index + 1)
+            .map(Path::new)
+            .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Pfadargument fehlt"))
     };
     match operation {
         "list" => {
@@ -157,7 +175,10 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
             let sources = args.iter().skip(3).map(PathBuf::from).collect::<Vec<_>>();
             add_to_archive(archive, source_dir, &sources)
         }
-        _ => Err(io::Error::new(ErrorKind::InvalidInput, "unbekannte privilegierte Operation")),
+        _ => Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "unbekannte privilegierte Operation",
+        )),
     }
 }
 
@@ -899,7 +920,12 @@ pub fn exists(path: &Path) -> bool {
 }
 
 pub fn create_file(path: &Path) -> io::Result<()> {
-    match OpenOptions::new().write(true).create_new(true).open(path).map(drop) {
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(drop)
+    {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             helper_unit("create-file", &[path.as_os_str()])
         }
@@ -928,7 +954,9 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
         rustix::fs::CWD,
         to,
         rustix::fs::RenameFlags::NOREPLACE,
-    ).map_err(io::Error::from) {
+    )
+    .map_err(io::Error::from)
+    {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             helper_unit("rename", &[from.as_os_str(), to.as_os_str()])
         }
