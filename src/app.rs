@@ -346,6 +346,7 @@ impl App {
             ));
         }
         if let Err(error) = fs_ops::make_archive_files_read_only(temp.path()) {
+            let _ = fs_ops::make_archive_mount_writable(temp.path());
             return self.fail(format!(
                 "Archiv konnte nicht schreibgeschützt werden: {}",
                 fs_ops::describe(&error)
