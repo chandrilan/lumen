@@ -139,6 +139,7 @@ enum BackgroundEvent {
         done: usize,
         failed: Vec<(PathBuf, String)>,
         cut: bool,
+        select: Option<String>,
         verb: &'static str,
         clear_marks: bool,
     },
@@ -1249,6 +1250,7 @@ impl App {
         let _worker = thread::spawn(move || {
             let mut done = 0usize;
             let mut failed = Vec::new();
+            let mut select = None;
             for (index, src) in paths.iter().enumerate() {
                 if worker_cancel.load(Ordering::Acquire) {
                     failed.extend(
@@ -1273,7 +1275,12 @@ impl App {
                     fs_ops::copy_path(src, &dest)
                 };
                 match result {
-                    Ok(()) => done += 1,
+                    Ok(()) => {
+                        done += 1;
+                        select = dest
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned());
+                    }
                     Err(error) => failed.push((src.clone(), fs_ops::describe(&error))),
                 }
                 let current = file_label(src);
@@ -1283,6 +1290,7 @@ impl App {
                 done,
                 failed,
                 cut,
+                select,
                 verb: if cut { "verschoben" } else { "eingefügt" },
                 clear_marks: false,
             });
@@ -1357,6 +1365,7 @@ impl App {
             done,
             failed,
             cut,
+            select,
             verb,
             clear_marks,
         }) = finished
@@ -1376,7 +1385,7 @@ impl App {
             self.marks.clear();
         }
         self.filter.clear();
-        self.reload(None);
+        self.reload(select);
         let first_error = failed
             .into_iter()
             .find(|(_, reason)| reason != "Abgebrochen")
@@ -1439,6 +1448,7 @@ impl App {
                 done,
                 failed,
                 cut: false,
+                select: None,
                 verb: if permanent {
                     "gelöscht"
                 } else {
