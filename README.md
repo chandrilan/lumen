@@ -18,7 +18,8 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 
 ## Auf einen Blick
 
-- **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel und Sprung ins Home-Verzeichnis.
+- **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel, Pfadsprung und mehrere Tabs.
+- **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten fordert Lumen einmalig `sudo`-Authentifizierung für diesen Editorstart an.
 - **Schneller Überblick:** Ordner zuerst, umschaltbare Sortierung nach Name, Größe oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status.
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
@@ -33,6 +34,8 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - Linux (glibc-basierte Distribution empfohlen)
 - Ein interaktives ANSI-Terminal; Truecolor wird empfohlen
 - Rust **1.87 oder neuer**, wenn aus dem Quellcode gebaut wird
+- `nano` für die native Bearbeitung von Textdateien
+- `ripgrep` (`rg`, optional) für die rekursive Inhaltssuche
 - `xdg-open` für das Öffnen mit der Desktop-Standardanwendung
 - `gio` (GLib/GIO) für das Verschieben in den Papierkorb
 
@@ -75,7 +78,10 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | --- | --- |
 | `↑` `↓` / `j` `k` | Eintrag auswählen |
 | `←` `h` / `Backspace` | Übergeordneten Ordner öffnen |
-| `→` `l` / `Enter` | Ordner öffnen oder Datei starten |
+| `→` `l` | Ordner öffnen oder Datei mit Standardanwendung starten |
+| `Enter` | Textdatei in `nano` bearbeiten; andere Dateien mit Standardanwendung öffnen |
+| `Ctrl-T` / `Tab` / `Ctrl-W` | Tab öffnen / wechseln / schließen |
+| `Ctrl-F` | Rekursiv in Dateiinhalten suchen |
 | `g` `G` / `Home` `End` | Zum Anfang / Ende |
 | `PgUp` `PgDn` | Seitenweise navigieren |
 | `Ctrl-U` `Ctrl-D` | Halbe Seite hoch / runter |
