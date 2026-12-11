@@ -723,6 +723,7 @@ mod tests {
         let (_tmp, mut app) = setup()?;
         let target = app.cwd.join("dir/inner.txt");
         app.handle_key(Key::Char(':'));
+        app.handle_key(Key::Ctrl('u'));
         type_text(&mut app, &target.to_string_lossy());
         app.handle_key(Key::Enter);
         assert_eq!(
