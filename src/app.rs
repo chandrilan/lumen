@@ -140,6 +140,7 @@ pub struct App {
     pub marks: HashSet<PathBuf>,
     pub favorites: HashSet<PathBuf>,
     pub sort_mode: SortMode,
+    pending_navigation: Option<PathBuf>,
     /// Rekursive Statistiken bleiben bis zum Prozessende unverändert im Cache.
     pub stats_enabled: bool,
     stats_cache: HashMap<PathBuf, (u64, usize)>,
@@ -260,6 +261,7 @@ impl App {
             marks: HashSet::new(),
             favorites: load_favorites(),
             sort_mode: SortMode::Name,
+            pending_navigation: None,
             stats_enabled: false,
             stats_cache: HashMap::new(),
             tabs: vec![cwd.clone()],
@@ -572,6 +574,14 @@ impl App {
 
     // ---- Ordner wechseln und laden ----------------------------------------
 
+    pub fn take_pending_navigation(&mut self) -> Option<PathBuf> {
+        self.pending_navigation.take()
+    }
+
+    pub fn retry_navigation(&mut self, path: PathBuf) {
+        self.change_dir(path, None);
+    }
+
     fn change_dir(&mut self, path: PathBuf, select: Option<String>) {
         match fs_ops::read_dir(&path, self.show_hidden) {
             Ok(mut entries) => {
@@ -587,6 +597,10 @@ impl App {
                 self.scroll = 0;
                 self.parent = self.read_parent();
                 self.rebuild_view(select);
+            }
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                self.pending_navigation = Some(path.clone());
+                self.fail(format!("{}: Zugriff verweigert – sudo-Passwort erforderlich", file_label(&path)));
             }
             Err(error) => self.fail(format!(
                 "{}: {}",
