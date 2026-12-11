@@ -633,4 +633,55 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn copy_refuses_existing_destination_without_modifying_it() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let src = tmp.path().join("source");
+        let dest = tmp.path().join("destination");
+        fs::write(&src, "new contents")?;
+        fs::write(&dest, "keep me")?;
+
+        let error = copy_path(&src, &dest).err();
+        assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::AlreadyExists));
+        assert_eq!(fs::read_to_string(&dest)?, "keep me");
+        Ok(())
+    }
+
+    #[test]
+    fn copy_refuses_existing_directory_without_touching_it() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let src = tmp.path().join("source");
+        let dest = tmp.path().join("destination");
+        fs::create_dir(&src)?;
+        fs::write(src.join("new"), "new")?;
+        fs::create_dir(&dest)?;
+        fs::write(dest.join("keep"), "keep")?;
+
+        let error = copy_path(&src, &dest).err();
+        assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::AlreadyExists));
+        assert_eq!(fs::read_to_string(dest.join("keep"))?, "keep");
+        assert!(!dest.join("new").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn read_dir_keeps_original_non_utf8_path() -> io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+
+        let tmp = TempDir::new()?;
+        let raw_name = OsStr::from_bytes(b"invalid-\\xff-name");
+        let raw_path = tmp.path().join(raw_name);
+        fs::write(&raw_path, "content")?;
+
+        let entries = read_dir(tmp.path(), false)?;
+        let entry = entries
+            .iter()
+            .find(|entry| entry.path.file_name() == Some(raw_name))
+            .ok_or_else(|| io::Error::other("Nicht-UTF-8-Dateiname fehlt"))?;
+        assert!(entry.name.contains('�'));
+        assert_eq!(fs::read_to_string(&entry.path)?, "content");
+        Ok(())
+    }
+
 }
