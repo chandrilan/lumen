@@ -537,6 +537,7 @@ fn draw_input(buf: &mut Buffer, y: usize, input: &Input) {
         InputKind::NewDir => " Neuer Ordner ",
         InputKind::Filter => " Filter ",
         InputKind::GoTo => " Pfad öffnen ",
+        InputKind::ContentSearch => " Inhalte suchen ",
     };
     let used = buf.put_str(1, y, label, Style::new(CRUST, MAUVE).bold(), width);
     let x = 1 + used + 1;
