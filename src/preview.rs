@@ -111,7 +111,7 @@ impl Preview {
                 lines: pretty_json(&text).unwrap_or_else(|| text.lines().take(MAX_LINES).map(str::to_owned).collect()),
             },
             Some("csv" | "tsv") => {
-                let delimiter = if path.extension().and_then(|ext| ext.to_str()) == Some("tsv") { '\\t' } else { ',' };
+                let delimiter = if path.extension().and_then(|ext| ext.to_str()) == Some("tsv") { '\t' } else { ',' };
                 Self::Structured { title: "CSV".to_owned(), lines: format_delimited(&text, delimiter) }
             }
             Some("toml") => Self::Structured { title: "TOML".to_owned(), lines: text.lines().take(MAX_LINES).map(|line| line.replace('\t', TAB)).collect() },
@@ -339,7 +339,7 @@ mod tests {
         fs::write(&bin, [1u8, 0, 2])?;
         assert!(matches!(
             Preview::load(&bin, false),
-            Preview::Binary { size: 3 }
+            Preview::Hex { size: 3, .. }
         ));
 
         let empty = tmp.path().join("e");

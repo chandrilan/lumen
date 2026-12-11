@@ -446,6 +446,26 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
                 draw_row(buf, inner, &line);
             }
         }
+        Preview::Structured { title, lines } | Preview::Metadata { title, lines } => {
+            centered_note(buf, Rect { h: 1, ..inner }, title, muted);
+            let gutter = lines.len().to_string().len();
+            let text_x = inner.x + gutter + 2;
+            let text_width = inner.w.saturating_sub(gutter + 3);
+            for (row, line) in lines.iter().take(inner.h.saturating_sub(1)).enumerate() {
+                let y = inner.y + row + 1;
+                let number = format!("{:>gutter$}", row + 1);
+                let trimmed = line.trim_start();
+                let style = if row == 0 {
+                    Style::new(PEACH, BASE).bold()
+                } else if trimmed.starts_with('#') || trimmed.starts_with('{') || trimmed.starts_with('[') {
+                    Style::new(LAVENDER, BASE)
+                } else {
+                    Style::new(TEXT, BASE)
+                };
+                buf.put_str(inner.x + 1, y, &number, Style::new(SURFACE2, BASE), gutter);
+                buf.put_str(text_x, y, line, style, text_width);
+            }
+        }
         Preview::Text { lines } => {
             let gutter = lines.len().to_string().len();
             let text_x = inner.x + gutter + 2;
@@ -591,6 +611,7 @@ fn draw_input(buf: &mut Buffer, y: usize, input: &Input) {
         InputKind::GoTo => " Pfad öffnen ",
         InputKind::ContentSearch => " Inhalte suchen ",
         InputKind::ArchiveCreate => " Archiv erstellen ",
+        InputKind::Permissions(_) => " Berechtigungen (Oktal) ",
     };
     let used = buf.put_str(1, y, label, Style::new(CRUST, MAUVE).bold(), width);
     let x = 1 + used + 1;
