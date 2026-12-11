@@ -131,6 +131,54 @@ fn decode_entries(output: &[u8]) -> Vec<Entry> {
     entries
 }
 
+/// Überträgt neu erzeugte Objekte vom sudo-Prozess zurück an den aufrufenden Benutzer.
+fn chown_to_invoker(path: &Path, recursive: bool) -> io::Result<()> {
+    let (Some(uid), Some(gid)) = (
+        std::env::var_os("SUDO_UID"),
+        std::env::var_os("SUDO_GID"),
+    ) else {
+        return Ok(());
+    };
+    let owner = format!("{}:{}", uid.to_string_lossy(), gid.to_string_lossy());
+    let mut command = Command::new("chown");
+    if recursive {
+        command.arg("-R");
+    }
+    let status = command.arg("-h").arg(owner).arg("--").arg(path).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("Eigentümer der neuen Datei konnte nicht gesetzt werden"))
+    }
+}
+
+/// Entpackt und überträgt ausschließlich neu angelegte Einträge an den Benutzer.
+fn extract_archive_as_invoker(archive: &Path, destination: &Path) -> io::Result<()> {
+    let entries = list_archive_local(archive)?;
+    let mut new_paths = HashSet::new();
+    for entry in entries {
+        let mut relative = PathBuf::new();
+        for component in Path::new(&entry).components() {
+            if let Component::Normal(part) = component {
+                relative.push(part);
+                let target = destination.join(&relative);
+                match fs::symlink_metadata(&target) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => {
+                        new_paths.insert(target);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    extract_archive(archive, destination)?;
+    for path in new_paths {
+        chown_to_invoker(&path, false)?;
+    }
+    Ok(())
+}
+
 /// Privilegierter Einstiegspunkt. Argumente bleiben OsString, damit
 /// Nicht-UTF-8-Pfade verlustfrei übertragen werden.
 pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
@@ -183,24 +231,44 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
             output.write_all(&bytes)?;
             output.flush()
         }
-        "create-file" => create_file(path(0)?),
-        "create-dir" => create_dir(path(0)?),
+        "create-file" => {
+            let target = path(0)?;
+            create_file(target)?;
+            chown_to_invoker(target, false)
+        }
+        "create-dir" => {
+            let target = path(0)?;
+            create_dir(target)?;
+            chown_to_invoker(target, false)
+        }
         "rename" => rename(path(0)?, path(1)?),
-        "copy" => copy_path(path(0)?, path(1)?),
-        "move" => move_path(path(0)?, path(1)?),
+        "copy" => {
+            let source = path(0)?;
+            let target = path(1)?;
+            copy_path(source, target)?;
+            chown_to_invoker(target, true)
+        }
+        "move" => {
+            let source = path(0)?;
+            let target = path(1)?;
+            move_path(source, target)?;
+            chown_to_invoker(target, true)
+        }
         "remove" => remove_path(path(0)?),
-        "extract" => extract_archive(path(0)?, path(1)?),
+        "extract" => extract_archive_as_invoker(path(0)?, path(1)?),
         "archive-create" => {
             let destination = path(0)?;
             let source_dir = path(1)?;
             let sources = args.iter().skip(3).map(PathBuf::from).collect::<Vec<_>>();
-            create_archive(destination, source_dir, &sources)
+            create_archive(destination, source_dir, &sources)?;
+            chown_to_invoker(destination, false)
         }
         "archive-add" => {
             let archive = path(0)?;
             let source_dir = path(1)?;
             let sources = args.iter().skip(3).map(PathBuf::from).collect::<Vec<_>>();
-            add_to_archive(archive, source_dir, &sources)
+            add_to_archive(archive, source_dir, &sources)?;
+            chown_to_invoker(archive, false)
         }
         _ => Err(io::Error::new(
             ErrorKind::InvalidInput,
