@@ -4,6 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::fs_ops::{self, Entry};
 use crate::input::Key;
@@ -29,6 +34,7 @@ pub enum InputKind {
     GoTo,
     ContentSearch,
     ArchiveCreate,
+    Permissions(PathBuf),
 }
 
 /// Sortierreihenfolge der Dateiliste.
@@ -123,6 +129,28 @@ struct ArchiveMount {
     parent: PathBuf,
 }
 
+
+#[derive(Debug)]
+enum BackgroundEvent {
+    Progress { done: usize, current: String },
+    Finished {
+        done: usize,
+        failed: Vec<(PathBuf, String)>,
+        cut: bool,
+        verb: &'static str,
+        clear_marks: bool,
+    },
+}
+
+#[derive(Debug)]
+struct BackgroundTask {
+    receiver: Receiver<BackgroundEvent>,
+    cancel: Arc<AtomicBool>,
+    done: usize,
+    total: usize,
+    label: String,
+}
+
 #[derive(Debug)]
 pub struct App {
     pub cwd: PathBuf,
@@ -151,9 +179,17 @@ pub struct App {
     pub mode: Mode,
     pub message: Option<Message>,
     pub preview: Preview,
+    background: Option<BackgroundTask>,
+    watch_stamp: Option<(SystemTime, u64)>,
+    watch_check: Instant,
     pub home: Option<PathBuf>,
     /// Temporär entpackte, schreibgeschützte Archive für echte Verzeichnisnavigation.
     archive_mounts: Vec<(ArchiveMount, tempfile::TempDir)>,
+}
+
+fn directory_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
 }
 
 fn file_label(path: &Path) -> String {
@@ -238,6 +274,9 @@ pub fn count_label(count: usize) -> String {
 
 impl Drop for App {
     fn drop(&mut self) {
+        if let Some(task) = &self.background {
+            task.cancel.store(true, Ordering::Release);
+        }
         for (mount, _) in &self.archive_mounts {
             let _ = fs_ops::make_archive_mount_writable(&mount.root);
         }
@@ -271,6 +310,9 @@ impl App {
             mode: Mode::Normal,
             message: None,
             preview: Preview::None,
+            background: None,
+            watch_stamp: directory_stamp(&cwd),
+            watch_check: Instant::now(),
             home: env::var_os("HOME").map(PathBuf::from),
             archive_mounts: Vec::new(),
         };
@@ -629,6 +671,7 @@ impl App {
         let keep = select.or_else(|| self.current_name());
         match fs_ops::read_dir(&self.cwd, self.show_hidden) {
             Ok(mut entries) => {
+                self.watch_stamp = directory_stamp(&self.cwd);
                 self.apply_directory_stats(&mut entries);
                 self.all = entries;
                 self.parent = self.read_parent();
@@ -875,6 +918,8 @@ impl App {
             Key::Char('d') | Key::Delete => self.ask_delete(false),
             Key::Char('D') => self.ask_delete(true),
             Key::Char('r') | Key::F(2) => self.start_rename(),
+            Key::Char('m') => self.start_permissions(),
+            Key::Ctrl('x') => self.cancel_background(),
             Key::Char('n') => self.mode = Mode::Input(Input::new(InputKind::NewFile, "")),
             Key::Char('N') => self.mode = Mode::Input(Input::new(InputKind::NewDir, "")),
             Key::Char('/') => self.mode = Mode::Input(Input::new(InputKind::Filter, &self.filter)),
@@ -934,6 +979,7 @@ impl App {
             InputKind::Rename(old) => self.apply_rename(old, &name),
             InputKind::NewFile => self.apply_create(&name, false),
             InputKind::NewDir => self.apply_create(&name, true),
+            InputKind::Permissions(path) => self.apply_permissions(path, &name),
         }
     }
 
@@ -941,6 +987,34 @@ impl App {
         let Some(entry) = self.current() else { return };
         let input = Input::new(InputKind::Rename(entry.path.clone()), &entry.name);
         self.mode = Mode::Input(input);
+    }
+
+    fn start_permissions(&mut self) {
+        let Some(entry) = self.current() else { return };
+        if entry.is_symlink {
+            return self.fail("Berechtigungen eines Symlinks werden nicht geändert");
+        }
+        self.mode = Mode::Input(Input::new(
+            InputKind::Permissions(entry.path.clone()),
+            &format!("{:04o}", entry.mode & 0o7777),
+        ));
+    }
+
+    fn apply_permissions(&mut self, path: &Path, value: &str) {
+        if self.in_archive_mount(path) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
+        let mode = match u32::from_str_radix(value.trim(), 8) {
+            Ok(mode) if mode <= 0o7777 => mode,
+            _ => return self.fail("Ungültiger Modus; erwartet wird eine Oktalzahl wie 0644 oder 0755"),
+        };
+        match fs_ops::set_mode(path, mode) {
+            Ok(()) => {
+                self.reload(None);
+                self.info(format!("Berechtigungen auf {mode:04o} gesetzt"));
+            }
+            Err(error) => self.fail(format!("Berechtigungen: {}", fs_ops::describe(&error))),
+        }
     }
 
     fn apply_rename(&mut self, old: &Path, name: &str) {
@@ -1154,53 +1228,115 @@ impl App {
         if self.in_archive_mount(&self.cwd) {
             return self.fail("Einfügen in Archive ist nicht möglich (schreibgeschützt)");
         }
+        if self.background.is_some() {
+            return self.fail("Es läuft bereits eine Dateioperation");
+        }
         let Some(clipboard) = self.clipboard.as_ref() else {
             return self.info("Zwischenablage ist leer");
         };
-        let (paths, cut) = (clipboard.paths.clone(), clipboard.cut);
-        let (mut done, mut last, mut first_error) = (0, None, None);
-        let mut remaining = Vec::new();
-        for src in &paths {
-            let Some(name) = src.file_name() else {
-                continue;
-            };
-            if cut && src.parent() == Some(self.cwd.as_path()) {
-                continue;
+        let paths = clipboard.paths.clone();
+        let cut = clipboard.cut;
+        let destination = self.cwd.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (sender, receiver) = mpsc::channel();
+        let total = paths.len();
+        let _worker = thread::spawn(move || {
+            let mut done = 0usize;
+            let mut failed = Vec::new();
+            for (index, src) in paths.iter().enumerate() {
+                if worker_cancel.load(Ordering::Acquire) {
+                    failed.extend(paths[index..].iter().cloned().map(|path| (path, "Abgebrochen".to_owned())));
+                    break;
+                }
+                let Some(name) = src.file_name() else { continue };
+                if cut && src.parent() == Some(destination.as_path()) { continue; }
+                let is_dir = std::fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
+                let dest = fs_ops::unique_path(&destination, name, is_dir);
+                let result = if cut { fs_ops::move_path(src, &dest) } else { fs_ops::copy_path(src, &dest) };
+                match result {
+                    Ok(()) => done += 1,
+                    Err(error) => failed.push((src.clone(), fs_ops::describe(&error))),
+                }
+                let current = file_label(src);
+                let _ = sender.send(BackgroundEvent::Progress { done, current });
             }
-            let is_dir = std::fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
-            let dest = fs_ops::unique_path(&self.cwd, name, is_dir);
-            let result = if cut {
-                fs_ops::move_path(src, &dest)
-            } else {
-                fs_ops::copy_path(src, &dest)
-            };
-            match result {
-                Ok(()) => {
-                    done += 1;
-                    last = dest.file_name().map(|n| n.to_string_lossy().into_owned());
+            let _ = sender.send(BackgroundEvent::Finished {
+                done, failed, cut,
+                verb: if cut { "verschoben" } else { "eingefügt" },
+                clear_marks: false,
+            });
+        });
+        self.background = Some(BackgroundTask {
+            receiver, cancel, done: 0, total,
+            label: if cut { "Verschieben" } else { "Kopieren" }.to_owned(),
+        });
+        self.info("Dateioperation im Hintergrund gestartet · Ctrl-X bricht nach aktuellem Schritt ab");
+    }
+
+    fn cancel_background(&mut self) {
+        if let Some(task) = &self.background {
+            task.cancel.store(true, Ordering::Release);
+            self.info("Abbruch angefordert …");
+        }
+    }
+
+    pub fn background_progress(&self) -> Option<String> {
+        self.background.as_ref().map(|task| {
+            format!("{} {}/{} · Ctrl-X Abbruch", task.label, task.done, task.total)
+        })
+    }
+
+    /// Holt Worker-Ereignisse ab; wird regelmäßig von der Terminal-Event-Schleife aufgerufen.
+    /// Prüft den aktuellen Ordner periodisch auf externe Änderungen.
+    pub fn check_external_changes(&mut self) -> bool {
+        if self.watch_check.elapsed() < Duration::from_millis(750) {
+            return false;
+        }
+        self.watch_check = Instant::now();
+        let stamp = directory_stamp(&self.cwd);
+        if stamp != self.watch_stamp {
+            self.watch_stamp = stamp;
+            self.reload(None);
+            return true;
+        }
+        false
+    }
+
+    pub fn poll_background(&mut self) -> bool {
+        let Some(task) = self.background.as_mut() else { return false };
+        let mut finished = None;
+        loop {
+            match task.receiver.try_recv() {
+                Ok(BackgroundEvent::Progress { done, current }) => {
+                    task.done = done;
+                    task.label = format!("{} · {}", task.label.split(" · ").next().unwrap_or("Operation"), current);
                 }
-                Err(error) => {
-                    remaining.push(src.clone());
-                    first_error.get_or_insert_with(|| {
-                        format!("{}: {}", file_label(src), fs_ops::describe(&error))
-                    });
+                Ok(event @ BackgroundEvent::Finished { .. }) => {
+                    finished = Some(event);
+                    break;
                 }
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
+        let Some(BackgroundEvent::Finished { done, failed, cut, verb, clear_marks }) = finished else {
+            return false;
+        };
+        self.background = None;
         if cut {
-            if remaining.is_empty() {
-                self.clipboard = None;
-            } else if let Some(clipboard) = self.clipboard.as_mut() {
-                clipboard.paths = remaining;
-            }
+            let remaining: Vec<PathBuf> = failed.iter().map(|(path, _)| path.clone()).collect();
+            if remaining.is_empty() { self.clipboard = None; }
+            else if let Some(clipboard) = self.clipboard.as_mut() { clipboard.paths = remaining; }
+        }
+        if clear_marks && !failed.iter().any(|(_, reason)| reason == "Abgebrochen") {
+            self.marks.clear();
         }
         self.filter.clear();
-        self.reload(last);
-        self.report(
-            done,
-            if cut { "verschoben" } else { "eingefügt" },
-            first_error,
-        );
+        self.reload(None);
+        let first_error = failed.into_iter().find(|(_, reason)| reason != "Abgebrochen")
+            .map(|(path, reason)| format!("{}: {reason}", file_label(&path)));
+        self.report(done, verb, first_error);
+        true
     }
 
     fn ask_delete(&mut self, permanent: bool) {
@@ -1217,30 +1353,41 @@ impl App {
         if confirm.paths.iter().any(|path| self.in_archive_mount(path)) {
             return self.fail("Archive sind schreibgeschützt");
         }
-        let (mut done, mut first_error) = (0, None);
-        for path in &confirm.paths {
-            let result = if confirm.permanent {
-                fs_ops::remove_path(path)
-            } else {
-                fs_ops::trash(path)
-            };
-            match result {
-                Ok(()) => done += 1,
-                Err(error) => {
-                    first_error.get_or_insert_with(|| {
-                        format!("{}: {}", file_label(path), fs_ops::describe(&error))
-                    });
-                }
-            }
+        if self.background.is_some() {
+            return self.fail("Es läuft bereits eine Dateioperation");
         }
-        self.marks.clear();
-        self.reload(None);
-        let verb = if confirm.permanent {
-            "gelöscht"
-        } else {
-            "in den Papierkorb verschoben"
-        };
-        self.report(done, verb, first_error);
+        let paths = confirm.paths.clone();
+        let permanent = confirm.permanent;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (sender, receiver) = mpsc::channel();
+        let total = paths.len();
+        let _worker = thread::spawn(move || {
+            let mut done = 0usize;
+            let mut failed = Vec::new();
+            for (index, path) in paths.iter().enumerate() {
+                if worker_cancel.load(Ordering::Acquire) {
+                    failed.extend(paths[index..].iter().cloned().map(|path| (path, "Abgebrochen".to_owned())));
+                    break;
+                }
+                let result = if permanent { fs_ops::remove_path(path) } else { fs_ops::trash(path) };
+                match result {
+                    Ok(()) => done += 1,
+                    Err(error) => failed.push((path.clone(), fs_ops::describe(&error))),
+                }
+                let _ = sender.send(BackgroundEvent::Progress { done, current: file_label(path) });
+            }
+            let _ = sender.send(BackgroundEvent::Finished {
+                done, failed, cut: false,
+                verb: if permanent { "gelöscht" } else { "in den Papierkorb verschoben" },
+                clear_marks: true,
+            });
+        });
+        self.background = Some(BackgroundTask {
+            receiver, cancel, done: 0, total,
+            label: if permanent { "Endgültig löschen" } else { "Papierkorb" }.to_owned(),
+        });
+        self.info("Löschvorgang im Hintergrund gestartet · Ctrl-X bricht nach aktuellem Schritt ab");
     }
 
     /// Meldet das Ergebnis einer Sammeloperation.

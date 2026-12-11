@@ -496,6 +496,9 @@ fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
     if app.stats_enabled {
         segments.push("Ordnerstatistik an".to_owned());
     }
+    if let Some(progress) = app.background_progress() {
+        segments.push(progress);
+    }
     if !segments.is_empty() {
         let line = segments.join("  ·  ");
         right -= right_aligned(buf, right, y, &line, Style::new(MAUVE, MANTLE)) + 2;
@@ -643,7 +646,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 29] = [
+    const LINES: [(&str, &str); 31] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
         (
@@ -668,6 +671,8 @@ fn draw_help(buf: &mut Buffer) {
         ("y  x  p", "Kopieren · Ausschneiden · Einfügen"),
         ("d  D", "Papierkorb · Endgültig löschen"),
         ("r  F2", "Umbenennen"),
+        ("m", "Unix-Berechtigungen bearbeiten (Oktalmodus)"),
+        ("Ctrl-X", "Laufende Hintergrundoperation abbrechen"),
         ("n  N", "Neue Datei · Neuer Ordner"),
         ("Esc", "Filter · Markierung aufheben"),
         ("?  F1", "Diese Hilfe"),

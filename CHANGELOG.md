@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Bedienung und Vorschau
+- Änderungen im aktuellen Verzeichnis werden periodisch erkannt und automatisch neu geladen.
+- Datei-Kopier-, Verschiebe- und Löschvorgänge laufen im Hintergrund; Fortschritt wird angezeigt und Ctrl-X fordert den Abbruch nach dem aktuellen Dateisystemschritt an.
+- JSON-, CSV/TSV-, TOML- und YAML-Vorschauen sowie optionale PDF-/Audio-/Video-Metadaten über `pdfinfo` und `ffprobe`.
+- Unix-Berechtigungseditor über `m` mit Oktalmodus; Symlinkziele werden nicht verändert.
+- Periodischer Verzeichnis-Watcher erkennt externe Änderungen im aktuellen Ordner.
+
 ### Vorschau
 - Binärdateien erhalten eine begrenzte Hexdump-Vorschau mit Offset-, Hex- und ASCII-Spalte.
 

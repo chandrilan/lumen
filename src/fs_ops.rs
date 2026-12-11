@@ -249,6 +249,10 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
             chown_to_invoker(target, false)
         }
         "rename" => rename(path(0)?, path(1)?),
+        "chmod" => {
+            let mode = args.get(2).and_then(|value| value.to_str()).and_then(|value| u32::from_str_radix(value, 8).ok()).ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ungültiger Berechtigungsmodus"))?;
+            set_mode(path(0)?, mode)
+        },
         "copy" => {
             let source = path(0)?;
             let target = path(1)?;
@@ -1307,6 +1311,23 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
 /// Linux' RENAME_NOREPLACE schließt das klassische TOCTOU-Fenster zwischen
 /// Existenzprüfung und Rename. Auch ein konkurrierender Prozess kann das Ziel
 /// dadurch nicht unbemerkt ersetzen.
+/// Setzt Unix-Modusbits ohne Symlinkziele zu verfolgen.
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    if mode > 0o7777 {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "ungültiger Berechtigungsmodus"));
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "Symlink-Berechtigungen können nicht geändert werden"));
+    }
+    if admin_session_active() {
+        return helper_unit("chmod", &[path.as_os_str(), OsStr::new(&format!("{mode:o}"))]);
+    }
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(mode);
+    fs::set_permissions(path, permissions)
+}
+
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     match rustix::fs::renameat_with(
         rustix::fs::CWD,
@@ -1711,6 +1732,20 @@ pub fn open_detached(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn set_mode_changes_regular_file_permissions_without_following_symlinks() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let file = tmp.path().join("mode.txt");
+        fs::write(&file, "mode")?;
+        set_mode(&file, 0o640)?;
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o7777, 0o640);
+        let link = tmp.path().join("link");
+        symlink(&file, &link)?;
+        assert!(set_mode(&link, 0o600).is_err());
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o7777, 0o640);
+        Ok(())
+    }
+
     #[test]
     fn privileged_helper_dispatches_filesystem_operations() -> io::Result<()> {
         let tmp = TempDir::new()?;

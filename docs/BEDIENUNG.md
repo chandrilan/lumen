@@ -53,6 +53,8 @@ Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Ho
 
 ## Mehrfachauswahl und Dateioperationen
 
+`m` öffnet den Berechtigungseditor für reguläre Einträge. Gib einen Oktalmodus wie `0644` oder `0755` ein. Symlinkziele werden nicht verändert. Kopier-, Verschiebe- und Löschvorgänge laufen im Hintergrund; `Ctrl-X` fordert den Abbruch nach dem aktuellen Dateisystemschritt an. Änderungen im aktuellen Ordner werden periodisch erkannt.
+
 1. Mit \`Space\` den aktuellen Eintrag markieren. Die Auswahl springt anschließend zum nächsten Eintrag.
 2. Mit \`a\` alle aktuell sichtbaren Einträge markieren oder – wenn sie bereits alle markiert sind – die Markierung aufheben.
 3. \`y\` kopiert die markierten Einträge (oder den aktuellen Eintrag, wenn nichts markiert ist) in die interne Zwischenablage.
@@ -79,7 +81,7 @@ Beide Varianten verlangen eine Bestätigung mit \`y\` oder \`j\`. Eine andere Ta
 
 ## Vorschau und Öffnen
 
-Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vorschauen sind auf 300 Einträge begrenzt. Dateien mit Nullbytes gelten als binär. Spezialdateien wie FIFOs und Geräte werden nicht als Text gelesen, damit die Oberfläche nicht blockiert.
+Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vorschauen sind auf 300 Einträge begrenzt. Dateien mit Nullbytes erhalten einen Hexdump. JSON wird eingerückt, CSV/TSV als ausgerichtete Tabelle dargestellt; TOML und YAML werden zeilenweise angezeigt. PDF-Metadaten stammen optional von `pdfinfo`, Audio-/Videometadaten von `ffprobe`. Spezialdateien wie FIFOs und Geräte werden nicht als Text gelesen, damit die Oberfläche nicht blockiert.
 
 `Enter` auf einer erkannten Textdatei startet `nano` im normalen Terminalbildschirm. Nach dem Beenden kehrt Lumen zurück und aktualisiert die Dateiliste. Andere Dateien werden mit `xdg-open` geöffnet. Für Textdateien, die der aktuelle Benutzer nicht schreibend öffnen kann, startet Lumen `sudo -v` und danach `sudo nano`. Zusätzlich aktiviert `!` eine sitzungsweite Admin-Freigabe. Geschützte Verzeichnisse können dann aufgelistet und Dateioperationen wie Erstellen, Kopieren, Verschieben, Umbenennen, endgültiges Löschen sowie Archivoperationen über einen internen privilegierten Helfer ausgeführt werden. Der Helfer wird mit `sudo -n` gestartet; Pfade werden als Argumente ohne Shell übergeben. Das sudo-Ticket wird während der Sitzung erneuert und beim Programmende nicht weiter verwendet. Passwörter werden weder gespeichert noch an einen Hintergrunddienst übergeben. Geschützte Dateien können außerdem in der Vorschau gelesen werden. Bei aktivierter Admin-Sitzung wird auch das Verschieben in den benutzerspezifischen Papierkorb über den Helfer ausgeführt. Die Papierkorb-Metadaten liegen im XDG-Datenverzeichnis des aufrufenden Benutzers; `D` löscht endgültig.
 

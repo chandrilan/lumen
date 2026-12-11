@@ -21,7 +21,8 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel, Pfadsprung und mehrere Tabs.
 - **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten kann eine sitzungsweite Admin-Freigabe mit `!` aktiviert werden.
 - **Schneller Überblick:** Ordner zuerst, Sortierung nach Name, optional rekursiver Ordner-/Dateigröße oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status. Rekursive Ordnerstatistiken sind standardmäßig aus und werden mit `i` bei Bedarf aktiviert; Ergebnisse werden pro Pfad bis zum Programmende zwischengespeichert.
-- **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
+- **Erweiterte Vorschau:** Ordner, Text und Hexdump; JSON wird eingerückt, CSV/TSV als Spaltentabelle und TOML/YAML zeilenweise dargestellt. PDF- sowie Audio-/Videometadaten erscheinen, wenn `pdfinfo` bzw. `ffprobe` installiert ist. Die Vorschau ist begrenzt und öffnet keine FIFOs oder Gerätedateien.
+- **Hintergrundoperationen:** Kopieren, Verschieben und Löschen blockieren die Oberfläche nicht; Fortschritt und Abbruchanforderung werden angezeigt.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
 - **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
 - **Archive:** TAR- und ZIP-Archive mit `Enter` als schreibgeschützte Verzeichnisstruktur öffnen, verschachtelt navigieren und Dateien daraus kopieren; außerdem Archive entpacken, erstellen und zu bestehenden ZIP- bzw. unkomprimierten TAR-Archiven hinzufügen.
@@ -38,6 +39,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - `nano` für die native Bearbeitung von Textdateien
 - `ripgrep` (`rg`, optional) für die rekursive Inhaltssuche
 - `xdg-open` für das Öffnen mit der Desktop-Standardanwendung
+- `pdfinfo` (optional) für PDF-Metadaten und `ffprobe` (optional) für Audio-/Videometadaten
 - `gio` (GLib/GIO) für das Verschieben in den Papierkorb
 - `tar` sowie `unzip` und `zip` für Archivfunktionen (je nach Format)
 
