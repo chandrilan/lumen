@@ -14,6 +14,7 @@ mod width;
 mod testutil;
 
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -40,12 +41,18 @@ Im Programm zeigt „?“ alle Tastenkürzel.";
 
 enum Cli {
     Run(PathBuf),
+    Helper(Vec<OsString>),
     Done,
 }
 
 fn parse_args() -> io::Result<Cli> {
+    let mut args = env::args_os().skip(1);
+    let first = args.next();
+    if first.as_deref() == Some(OsStr::new("--privileged-helper")) {
+        return Ok(Cli::Helper(args.collect()));
+    }
     let mut start: Option<PathBuf> = None;
-    for arg in env::args_os().skip(1) {
+    for arg in first.into_iter().chain(args) {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!("{USAGE}");
@@ -132,6 +139,7 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
 fn run() -> io::Result<()> {
     let start = match parse_args()? {
         Cli::Run(path) => path,
+        Cli::Helper(args) => return fs_ops::privileged_helper(&args),
         Cli::Done => return Ok(()),
     };
     let mut app = App::new(&start).map_err(|error| {
