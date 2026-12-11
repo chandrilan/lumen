@@ -1,0 +1,941 @@
+//! Zustand und Logik des Dateimanagers (ohne jede Terminal-Ausgabe).
+
+use std::collections::HashSet;
+use std::env;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::fs_ops::{self, Entry};
+use crate::input::Key;
+use crate::preview::Preview;
+
+/// Ergebnis einer Tastenverarbeitung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Continue,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputKind {
+    Rename(PathBuf),
+    NewFile,
+    NewDir,
+    Filter,
+}
+
+/// Einzeiliges Eingabefeld in der unteren Zeile.
+#[derive(Debug)]
+pub struct Input {
+    pub kind: InputKind,
+    pub text: Vec<char>,
+    /// Cursorposition als Zeichenindex, immer `<= text.len()`.
+    pub cursor: usize,
+}
+
+impl Input {
+    fn new(kind: InputKind, text: &str) -> Self {
+        let text: Vec<char> = text.chars().collect();
+        Self {
+            kind,
+            cursor: text.len(),
+            text,
+        }
+    }
+
+    fn edit(&mut self, key: Key) {
+        match key {
+            Key::Char(c) => {
+                self.text.insert(self.cursor, c);
+                self.cursor += 1;
+            }
+            Key::Backspace if self.cursor > 0 => {
+                self.cursor -= 1;
+                self.text.remove(self.cursor);
+            }
+            Key::Delete if self.cursor < self.text.len() => {
+                self.text.remove(self.cursor);
+            }
+            Key::Left => self.cursor = self.cursor.saturating_sub(1),
+            Key::Right => self.cursor = (self.cursor + 1).min(self.text.len()),
+            Key::Home | Key::Ctrl('a') => self.cursor = 0,
+            Key::End | Key::Ctrl('e') => self.cursor = self.text.len(),
+            Key::Ctrl('u') => {
+                self.text.clear();
+                self.cursor = 0;
+            }
+            _ => {}
+        }
+    }
+
+    fn value(&self) -> String {
+        self.text.iter().collect()
+    }
+}
+
+/// Rückfrage vor dem Löschen.
+#[derive(Debug)]
+pub struct Confirm {
+    pub permanent: bool,
+    pub paths: Vec<PathBuf>,
+}
+
+#[derive(Debug)]
+pub enum Mode {
+    Normal,
+    Input(Input),
+    Confirm(Confirm),
+    Help,
+}
+
+/// Kurzmeldung in der unteren Zeile.
+#[derive(Debug)]
+pub struct Message {
+    pub text: String,
+    pub is_error: bool,
+}
+
+#[derive(Debug)]
+pub struct Clipboard {
+    pub paths: Vec<PathBuf>,
+    pub cut: bool,
+}
+
+#[derive(Debug)]
+pub struct App {
+    pub cwd: PathBuf,
+    /// Alle Einträge des Ordners; `visible` verweist auf die gefilterte Auswahl.
+    all: Vec<Entry>,
+    visible: Vec<usize>,
+    /// Einträge des übergeordneten Ordners (für die linke Spalte).
+    pub parent: Vec<Entry>,
+    pub selected: usize,
+    pub scroll: usize,
+    /// Sichtbare Zeilen der Liste; wird vor jedem Frame gesetzt.
+    pub rows: usize,
+    pub show_hidden: bool,
+    pub filter: String,
+    pub marks: HashSet<PathBuf>,
+    pub clipboard: Option<Clipboard>,
+    pub mode: Mode,
+    pub message: Option<Message>,
+    pub preview: Preview,
+    pub home: Option<PathBuf>,
+}
+
+fn file_label(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// „1 Eintrag“ / „n Einträge“.
+pub fn count_label(count: usize) -> String {
+    if count == 1 {
+        "1 Eintrag".to_owned()
+    } else {
+        format!("{count} Einträge")
+    }
+}
+
+impl App {
+    pub fn new(start: &Path) -> io::Result<Self> {
+        let cwd = start.canonicalize()?;
+        let all = fs_ops::read_dir(&cwd, false)?;
+        let mut app = Self {
+            cwd,
+            all,
+            visible: Vec::new(),
+            parent: Vec::new(),
+            selected: 0,
+            scroll: 0,
+            rows: 10,
+            show_hidden: false,
+            filter: String::new(),
+            marks: HashSet::new(),
+            clipboard: None,
+            mode: Mode::Normal,
+            message: None,
+            preview: Preview::None,
+            home: env::var_os("HOME").map(PathBuf::from),
+        };
+        app.parent = app.read_parent();
+        app.rebuild_view(None);
+        Ok(app)
+    }
+
+    // ---- Zugriff für die Darstellung -------------------------------------
+
+    pub fn len(&self) -> usize {
+        self.visible.len()
+    }
+
+    pub fn entry_at(&self, index: usize) -> Option<&Entry> {
+        self.visible.get(index).and_then(|&i| self.all.get(i))
+    }
+
+    pub fn current(&self) -> Option<&Entry> {
+        self.entry_at(self.selected)
+    }
+
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows.max(1);
+        self.clamp_scroll();
+    }
+
+    // ---- Ansicht ---------------------------------------------------------
+
+    fn read_parent(&self) -> Vec<Entry> {
+        self.cwd
+            .parent()
+            .and_then(|parent| fs_ops::read_dir(parent, self.show_hidden).ok())
+            .unwrap_or_default()
+    }
+
+    fn current_name(&self) -> Option<String> {
+        self.current().map(|entry| entry.name.clone())
+    }
+
+    /// Berechnet die gefilterte Liste neu und hält `keep` ausgewählt, falls vorhanden.
+    fn rebuild_view(&mut self, keep: Option<String>) {
+        let needle = self.filter.to_lowercase();
+        self.visible = self
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| needle.is_empty() || entry.name.to_lowercase().contains(&needle))
+            .map(|(index, _)| index)
+            .collect();
+        let last = self.visible.len().saturating_sub(1);
+        self.selected = keep
+            .and_then(|name| {
+                self.visible
+                    .iter()
+                    .position(|&i| self.all.get(i).is_some_and(|e| e.name == name))
+            })
+            .unwrap_or_else(|| self.selected.min(last));
+        self.clamp_scroll();
+        self.update_preview();
+    }
+
+    fn clamp_scroll(&mut self) {
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        } else if self.selected >= self.scroll + self.rows {
+            self.scroll = self.selected + 1 - self.rows;
+        }
+        self.scroll = self
+            .scroll
+            .min(self.visible.len().saturating_sub(self.rows));
+    }
+
+    fn update_preview(&mut self) {
+        self.preview = match self.current() {
+            Some(entry) => Preview::load(&entry.path, self.show_hidden),
+            None => Preview::None,
+        };
+    }
+
+    fn select(&mut self, index: usize) {
+        let index = index.min(self.visible.len().saturating_sub(1));
+        if index != self.selected {
+            self.selected = index;
+            self.clamp_scroll();
+            self.update_preview();
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        self.select(self.selected.saturating_add_signed(delta));
+    }
+
+    fn info(&mut self, text: impl Into<String>) {
+        self.message = Some(Message {
+            text: text.into(),
+            is_error: false,
+        });
+    }
+
+    fn fail(&mut self, text: impl Into<String>) {
+        self.message = Some(Message {
+            text: text.into(),
+            is_error: true,
+        });
+    }
+
+    // ---- Ordner wechseln und laden ----------------------------------------
+
+    fn change_dir(&mut self, path: PathBuf, select: Option<String>) {
+        match fs_ops::read_dir(&path, self.show_hidden) {
+            Ok(entries) => {
+                self.cwd = path;
+                self.all = entries;
+                self.filter.clear();
+                self.selected = 0;
+                self.scroll = 0;
+                self.parent = self.read_parent();
+                self.rebuild_view(select);
+            }
+            Err(error) => self.fail(format!(
+                "{}: {}",
+                file_label(&path),
+                fs_ops::describe(&error)
+            )),
+        }
+    }
+
+    /// Liest den aktuellen Ordner neu ein; `select` oder sonst die bisherige Auswahl bleibt markiert.
+    fn reload(&mut self, select: Option<String>) {
+        let keep = select.or_else(|| self.current_name());
+        match fs_ops::read_dir(&self.cwd, self.show_hidden) {
+            Ok(entries) => {
+                self.all = entries;
+                self.parent = self.read_parent();
+                self.rebuild_view(keep);
+            }
+            Err(error) => self.fail(format!(
+                "{}: {}",
+                file_label(&self.cwd),
+                fs_ops::describe(&error)
+            )),
+        }
+    }
+
+    fn go_up(&mut self) {
+        let Some(parent) = self.cwd.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        let name = file_label(&self.cwd);
+        self.change_dir(parent, Some(name));
+    }
+
+    fn go_home(&mut self) {
+        match self.home.clone() {
+            Some(home) => self.change_dir(home, None),
+            None => self.fail("HOME ist nicht gesetzt"),
+        }
+    }
+
+    fn open_current(&mut self) {
+        let Some(entry) = self.current() else { return };
+        let (path, is_dir, name) = (entry.path.clone(), entry.is_dir, entry.name.clone());
+        if is_dir {
+            self.change_dir(path, None);
+        } else {
+            match fs_ops::open_detached(&path) {
+                Ok(()) => self.info(format!("Geöffnet: {name}")),
+                Err(error) => self.fail(format!("{name}: {}", fs_ops::describe(&error))),
+            }
+        }
+    }
+
+    // ---- Tasten ------------------------------------------------------------
+
+    pub fn handle_key(&mut self, key: Key) -> Action {
+        match std::mem::replace(&mut self.mode, Mode::Normal) {
+            Mode::Normal => return self.handle_normal(key),
+            Mode::Input(input) => self.handle_input(input, key),
+            Mode::Confirm(confirm) => {
+                if matches!(key, Key::Char('j' | 'J' | 'y' | 'Y')) {
+                    self.run_delete(&confirm);
+                }
+            }
+            // Jede Taste schließt die Hilfe.
+            Mode::Help => {}
+        }
+        Action::Continue
+    }
+
+    fn handle_normal(&mut self, key: Key) -> Action {
+        self.message = None;
+        let page = self.rows.saturating_sub(1).max(1).cast_signed();
+        let half = (self.rows / 2).max(1).cast_signed();
+        match key {
+            Key::Char('q') | Key::Ctrl('c') => return Action::Quit,
+            Key::Up | Key::Char('k') => self.move_selection(-1),
+            Key::Down | Key::Char('j') => self.move_selection(1),
+            Key::PageUp => self.move_selection(-page),
+            Key::PageDown => self.move_selection(page),
+            Key::Ctrl('u') => self.move_selection(-half),
+            Key::Ctrl('d') => self.move_selection(half),
+            Key::Home | Key::Char('g') => self.select(0),
+            Key::End | Key::Char('G') => self.select(usize::MAX),
+            Key::Left | Key::Char('h') | Key::Backspace => self.go_up(),
+            Key::Right | Key::Char('l') | Key::Enter => self.open_current(),
+            Key::Char('~') => self.go_home(),
+            Key::Char('.') => {
+                self.show_hidden = !self.show_hidden;
+                self.reload(None);
+                self.info(if self.show_hidden {
+                    "Versteckte Dateien sichtbar"
+                } else {
+                    "Versteckte Dateien ausgeblendet"
+                });
+            }
+            Key::F(5) | Key::Char('R') => self.reload(None),
+            Key::Char(' ') => self.toggle_mark(),
+            Key::Char('a') => self.toggle_mark_all(),
+            Key::Char('y') => self.yank(false),
+            Key::Char('x') => self.yank(true),
+            Key::Char('p') => self.paste(),
+            Key::Char('d') | Key::Delete => self.ask_delete(false),
+            Key::Char('D') => self.ask_delete(true),
+            Key::Char('r') | Key::F(2) => self.start_rename(),
+            Key::Char('n') => self.mode = Mode::Input(Input::new(InputKind::NewFile, "")),
+            Key::Char('N') => self.mode = Mode::Input(Input::new(InputKind::NewDir, "")),
+            Key::Char('/') => self.mode = Mode::Input(Input::new(InputKind::Filter, &self.filter)),
+            Key::Char('?') | Key::F(1) => self.mode = Mode::Help,
+            Key::Esc => self.cancel(),
+            _ => {}
+        }
+        Action::Continue
+    }
+
+    /// Esc im Normalmodus hebt der Reihe nach Filter, Markierung und Zwischenablage auf.
+    fn cancel(&mut self) {
+        if !self.filter.is_empty() {
+            self.set_filter(String::new());
+        } else if !self.marks.is_empty() {
+            self.marks.clear();
+        } else {
+            self.clipboard = None;
+        }
+    }
+
+    fn set_filter(&mut self, filter: String) {
+        let keep = self.current_name();
+        self.filter = filter;
+        self.rebuild_view(keep);
+    }
+
+    // ---- Eingabefeld ---------------------------------------------------------
+
+    fn handle_input(&mut self, mut input: Input, key: Key) {
+        match key {
+            Key::Esc => {
+                if input.kind == InputKind::Filter {
+                    self.set_filter(String::new());
+                }
+            }
+            Key::Enter => self.submit(&input),
+            _ => {
+                input.edit(key);
+                if input.kind == InputKind::Filter {
+                    self.set_filter(input.value());
+                }
+                self.mode = Mode::Input(input);
+            }
+        }
+    }
+
+    fn submit(&mut self, input: &Input) {
+        let name = input.value();
+        match &input.kind {
+            InputKind::Filter => {}
+            InputKind::Rename(old) => self.apply_rename(old, &name),
+            InputKind::NewFile => self.apply_create(&name, false),
+            InputKind::NewDir => self.apply_create(&name, true),
+        }
+    }
+
+    fn start_rename(&mut self) {
+        let Some(entry) = self.current() else { return };
+        let input = Input::new(InputKind::Rename(entry.path.clone()), &entry.name);
+        self.mode = Mode::Input(input);
+    }
+
+    fn apply_rename(&mut self, old: &Path, name: &str) {
+        if let Err(reason) = fs_ops::validate_name(name) {
+            return self.fail(reason);
+        }
+        if old.file_name().is_some_and(|current| current == name) {
+            return;
+        }
+        match fs_ops::rename(old, &old.with_file_name(name)) {
+            Ok(()) => {
+                self.marks.remove(old);
+                self.filter.clear();
+                self.reload(Some(name.to_owned()));
+                self.info(format!("Umbenannt in „{name}“"));
+            }
+            Err(error) => self.fail(format!("{}: {}", file_label(old), fs_ops::describe(&error))),
+        }
+    }
+
+    fn apply_create(&mut self, name: &str, is_dir: bool) {
+        if let Err(reason) = fs_ops::validate_name(name) {
+            return self.fail(reason);
+        }
+        let path = self.cwd.join(name);
+        let result = if is_dir {
+            fs_ops::create_dir(&path)
+        } else {
+            fs_ops::create_file(&path)
+        };
+        match result {
+            Ok(()) => {
+                self.filter.clear();
+                self.reload(Some(name.to_owned()));
+                self.info(format!("„{name}“ angelegt"));
+            }
+            Err(error) => self.fail(format!("{name}: {}", fs_ops::describe(&error))),
+        }
+    }
+
+    // ---- Markieren, Kopieren, Löschen ---------------------------------------
+
+    /// Markierte Einträge, sonst der aktuelle.
+    fn targets(&self) -> Vec<PathBuf> {
+        if self.marks.is_empty() {
+            self.current()
+                .map(|entry| vec![entry.path.clone()])
+                .unwrap_or_default()
+        } else {
+            let mut paths: Vec<PathBuf> = self.marks.iter().cloned().collect();
+            paths.sort();
+            paths
+        }
+    }
+
+    fn toggle_mark(&mut self) {
+        let Some(path) = self.current().map(|entry| entry.path.clone()) else {
+            return;
+        };
+        if !self.marks.remove(&path) {
+            self.marks.insert(path);
+        }
+        self.move_selection(1);
+    }
+
+    fn toggle_mark_all(&mut self) {
+        let paths: Vec<PathBuf> = (0..self.len())
+            .filter_map(|i| self.entry_at(i))
+            .map(|e| e.path.clone())
+            .collect();
+        if paths.iter().all(|path| self.marks.contains(path)) {
+            for path in &paths {
+                self.marks.remove(path);
+            }
+        } else {
+            self.marks.extend(paths);
+        }
+    }
+
+    fn yank(&mut self, cut: bool) {
+        let paths = self.targets();
+        if paths.is_empty() {
+            return;
+        }
+        let count = count_label(paths.len());
+        self.clipboard = Some(Clipboard { paths, cut });
+        self.marks.clear();
+        self.info(format!(
+            "{count} {}",
+            if cut { "ausgeschnitten" } else { "kopiert" }
+        ));
+    }
+
+    fn paste(&mut self) {
+        let Some(clipboard) = self.clipboard.as_ref() else {
+            return self.info("Zwischenablage ist leer");
+        };
+        let (paths, cut) = (clipboard.paths.clone(), clipboard.cut);
+        let (mut done, mut last, mut first_error) = (0, None, None);
+        for src in &paths {
+            let Some(name) = src.file_name() else {
+                continue;
+            };
+            if cut && src.parent() == Some(self.cwd.as_path()) {
+                continue;
+            }
+            let is_dir = std::fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
+            let dest = fs_ops::unique_path(&self.cwd, name, is_dir);
+            let result = if cut {
+                fs_ops::move_path(src, &dest)
+            } else {
+                fs_ops::copy_path(src, &dest)
+            };
+            match result {
+                Ok(()) => {
+                    done += 1;
+                    last = dest.file_name().map(|n| n.to_string_lossy().into_owned());
+                }
+                Err(error) => {
+                    first_error.get_or_insert_with(|| {
+                        format!("{}: {}", file_label(src), fs_ops::describe(&error))
+                    });
+                }
+            }
+        }
+        if cut {
+            self.clipboard = None;
+        }
+        self.filter.clear();
+        self.reload(last);
+        self.report(
+            done,
+            if cut { "verschoben" } else { "eingefügt" },
+            first_error,
+        );
+    }
+
+    fn ask_delete(&mut self, permanent: bool) {
+        let paths = self.targets();
+        if !paths.is_empty() {
+            self.mode = Mode::Confirm(Confirm { permanent, paths });
+        }
+    }
+
+    fn run_delete(&mut self, confirm: &Confirm) {
+        let (mut done, mut first_error) = (0, None);
+        for path in &confirm.paths {
+            let result = if confirm.permanent {
+                fs_ops::remove_path(path)
+            } else {
+                fs_ops::trash(path)
+            };
+            match result {
+                Ok(()) => done += 1,
+                Err(error) => {
+                    first_error.get_or_insert_with(|| {
+                        format!("{}: {}", file_label(path), fs_ops::describe(&error))
+                    });
+                }
+            }
+        }
+        self.marks.clear();
+        self.reload(None);
+        let verb = if confirm.permanent {
+            "gelöscht"
+        } else {
+            "in den Papierkorb verschoben"
+        };
+        self.report(done, verb, first_error);
+    }
+
+    /// Meldet das Ergebnis einer Sammeloperation.
+    fn report(&mut self, done: usize, verb: &str, first_error: Option<String>) {
+        match first_error {
+            Some(error) if done > 0 => self.fail(format!("{error} ({done} erledigt)")),
+            Some(error) => self.fail(error),
+            None if done > 0 => self.info(format!("{} {verb}", count_label(done))),
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+    use std::fs;
+
+    fn press(app: &mut App, keys: &[Key]) {
+        for &key in keys {
+            app.handle_key(key);
+        }
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            app.handle_key(Key::Char(c));
+        }
+    }
+
+    fn names(app: &App) -> Vec<String> {
+        (0..app.len())
+            .filter_map(|i| app.entry_at(i))
+            .map(|e| e.name.clone())
+            .collect()
+    }
+
+    fn setup() -> io::Result<(TempDir, App)> {
+        let tmp = TempDir::new()?;
+        fs::create_dir(tmp.path().join("dir"))?;
+        fs::write(tmp.path().join("dir/inner.txt"), "x")?;
+        fs::write(tmp.path().join("alpha.txt"), "a")?;
+        fs::write(tmp.path().join("beta.txt"), "b")?;
+        fs::write(tmp.path().join(".secret"), "s")?;
+        let app = App::new(tmp.path())?;
+        Ok((tmp, app))
+    }
+
+    #[test]
+    fn lists_dirs_first_without_hidden() -> io::Result<()> {
+        let (_tmp, app) = setup()?;
+        assert_eq!(names(&app), ["dir", "alpha.txt", "beta.txt"]);
+        Ok(())
+    }
+
+    #[test]
+    fn navigation_clamps_and_previews() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('k')]);
+        assert_eq!(app.selected, 0);
+        press(
+            &mut app,
+            &[
+                Key::Char('j'),
+                Key::Char('j'),
+                Key::Char('j'),
+                Key::Char('j'),
+            ],
+        );
+        assert_eq!(app.selected, 2);
+        assert!(matches!(app.preview, Preview::Text { .. }));
+        press(&mut app, &[Key::Home]);
+        assert_eq!(app.selected, 0);
+        assert!(matches!(app.preview, Preview::Dir { total: 1, .. }));
+        press(&mut app, &[Key::End]);
+        assert_eq!(app.selected, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn enter_dir_and_go_back_reselects_it() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Enter]);
+        assert_eq!(app.cwd, tmp.path().join("dir"));
+        assert_eq!(names(&app), ["inner.txt"]);
+        press(&mut app, &[Key::Left]);
+        assert_eq!(app.cwd, tmp.path());
+        assert_eq!(app.current().map(|e| e.name.as_str()), Some("dir"));
+        Ok(())
+    }
+
+    #[test]
+    fn scrolling_keeps_selection_visible() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        for i in 0..20 {
+            fs::write(tmp.path().join(format!("f{i:02}")), "")?;
+        }
+        let mut app = App::new(tmp.path())?;
+        app.set_rows(5);
+        press(&mut app, &[Key::End]);
+        assert_eq!(app.selected, 19);
+        assert_eq!(app.scroll, 15);
+        press(&mut app, &[Key::Home]);
+        assert_eq!(app.scroll, 0);
+        press(&mut app, &[Key::PageDown]);
+        assert_eq!(app.selected, 4);
+        press(&mut app, &[Key::PageDown]);
+        assert_eq!(app.selected, 8);
+        assert!(app.selected >= app.scroll && app.selected < app.scroll + 5);
+        Ok(())
+    }
+
+    #[test]
+    fn toggling_hidden_files() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('.')]);
+        assert!(names(&app).contains(&".secret".to_owned()));
+        press(&mut app, &[Key::Char('.')]);
+        assert!(!names(&app).contains(&".secret".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn filter_narrows_live_and_esc_clears() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('/')]);
+        type_text(&mut app, "BET");
+        assert_eq!(names(&app), ["beta.txt"]);
+        press(&mut app, &[Key::Enter]);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(names(&app), ["beta.txt"]);
+        press(&mut app, &[Key::Esc]);
+        assert_eq!(names(&app), ["dir", "alpha.txt", "beta.txt"]);
+        assert_eq!(app.current().map(|e| e.name.as_str()), Some("beta.txt"));
+        Ok(())
+    }
+
+    #[test]
+    fn escape_in_filter_input_clears_filter() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('/')]);
+        type_text(&mut app, "alp");
+        press(&mut app, &[Key::Esc]);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(app.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn rename_via_prompt() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char('r')]);
+        press(&mut app, &[Key::Ctrl('u')]);
+        type_text(&mut app, "omega.txt");
+        press(&mut app, &[Key::Enter]);
+        assert!(tmp.path().join("omega.txt").exists());
+        assert!(!tmp.path().join("alpha.txt").exists());
+        assert_eq!(app.current().map(|e| e.name.as_str()), Some("omega.txt"));
+        Ok(())
+    }
+
+    #[test]
+    fn rename_onto_existing_name_fails() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char('r'), Key::Ctrl('u')]);
+        type_text(&mut app, "beta.txt");
+        press(&mut app, &[Key::Enter]);
+        assert!(tmp.path().join("alpha.txt").exists());
+        assert_eq!(fs::read_to_string(tmp.path().join("beta.txt"))?, "b");
+        assert!(app.message.as_ref().is_some_and(|m| m.is_error));
+        Ok(())
+    }
+
+    #[test]
+    fn create_file_and_dir() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('n')]);
+        type_text(&mut app, "neu.txt");
+        press(&mut app, &[Key::Enter]);
+        press(&mut app, &[Key::Char('N')]);
+        type_text(&mut app, "ordner");
+        press(&mut app, &[Key::Enter]);
+        assert!(tmp.path().join("neu.txt").is_file());
+        assert!(tmp.path().join("ordner").is_dir());
+        assert_eq!(app.current().map(|e| e.name.as_str()), Some("ordner"));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_names_are_rejected() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('n')]);
+        type_text(&mut app, "a/b");
+        press(&mut app, &[Key::Enter]);
+        assert!(app.message.as_ref().is_some_and(|m| m.is_error));
+        assert!(!tmp.path().join("a").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn input_editing_moves_the_cursor() {
+        let mut input = Input::new(InputKind::NewFile, "abc");
+        input.edit(Key::Left);
+        input.edit(Key::Char('X'));
+        assert_eq!(input.value(), "abXc");
+        input.edit(Key::Home);
+        input.edit(Key::Delete);
+        assert_eq!(input.value(), "bXc");
+        input.edit(Key::Backspace);
+        assert_eq!(input.value(), "bXc");
+        input.edit(Key::End);
+        input.edit(Key::Backspace);
+        assert_eq!(input.value(), "bX");
+    }
+
+    #[test]
+    fn copy_paste_creates_unique_copy() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char('y'), Key::Char('p')]);
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("alpha (copy).txt"))?,
+            "a"
+        );
+        assert!(tmp.path().join("alpha.txt").exists());
+        assert_eq!(
+            app.current().map(|e| e.name.as_str()),
+            Some("alpha (copy).txt")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cut_paste_moves_into_other_dir() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(
+            &mut app,
+            &[
+                Key::Char('j'),
+                Key::Char('x'),
+                Key::Home,
+                Key::Enter,
+                Key::Char('p'),
+            ],
+        );
+        assert!(tmp.path().join("dir/alpha.txt").exists());
+        assert!(!tmp.path().join("alpha.txt").exists());
+        assert!(app.clipboard.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn cut_paste_in_same_dir_is_a_no_op() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char('x'), Key::Char('p')]);
+        assert!(tmp.path().join("alpha.txt").exists());
+        assert!(!tmp.path().join("alpha (copy).txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn marks_select_multiple_targets() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char(' '), Key::Char(' ')]);
+        assert_eq!(app.marks.len(), 2);
+        press(&mut app, &[Key::Char('D'), Key::Char('j')]);
+        assert!(!tmp.path().join("alpha.txt").exists());
+        assert!(!tmp.path().join("beta.txt").exists());
+        assert!(tmp.path().join("dir").exists());
+        assert!(app.marks.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn mark_all_toggles() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('a')]);
+        assert_eq!(app.marks.len(), 3);
+        press(&mut app, &[Key::Char('a')]);
+        assert!(app.marks.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn permanent_delete_needs_confirmation() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char('D')]);
+        assert!(matches!(app.mode, Mode::Confirm(_)));
+        press(&mut app, &[Key::Char('n')]);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(tmp.path().join("alpha.txt").exists());
+
+        press(&mut app, &[Key::Char('D'), Key::Char('j')]);
+        assert!(!tmp.path().join("alpha.txt").exists());
+        assert_eq!(names(&app), ["dir", "beta.txt"]);
+        Ok(())
+    }
+
+    #[test]
+    fn quit_keys() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        assert_eq!(app.handle_key(Key::Char('q')), Action::Quit);
+        assert_eq!(app.handle_key(Key::Ctrl('c')), Action::Quit);
+        assert_eq!(app.handle_key(Key::Char('j')), Action::Continue);
+        Ok(())
+    }
+
+    #[test]
+    fn q_is_text_inside_a_prompt() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('n')]);
+        assert_eq!(app.handle_key(Key::Char('q')), Action::Continue);
+        assert!(matches!(app.mode, Mode::Input(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn help_closes_on_any_key() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('?')]);
+        assert!(matches!(app.mode, Mode::Help));
+        press(&mut app, &[Key::Char('x')]);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(app.clipboard.is_none());
+        Ok(())
+    }
+}

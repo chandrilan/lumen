@@ -1,0 +1,154 @@
+//! Vorschau für die rechte Spalte: Ordnerinhalt oder Textanfang.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+
+use crate::fs_ops::{self, Entry};
+
+const MAX_BYTES: u64 = 64 * 1024;
+const MAX_LINES: usize = 400;
+const MAX_ENTRIES: usize = 300;
+const TAB: &str = "    ";
+
+/// Was in der Vorschauspalte angezeigt wird.
+#[derive(Debug)]
+pub enum Preview {
+    None,
+    Dir { entries: Vec<Entry>, total: usize },
+    Text { lines: Vec<String> },
+    Binary { size: u64 },
+    Empty,
+    Error(String),
+}
+
+impl Preview {
+    /// Lädt die Vorschau für `path`. Nur reguläre Dateien werden geöffnet
+    /// (ein Lesen von FIFOs oder Geräten würde blockieren).
+    pub fn load(path: &Path, show_hidden: bool) -> Self {
+        let meta = match fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(error) => return Self::Error(fs_ops::describe(&error)),
+        };
+        if meta.is_dir() {
+            Self::load_dir(path, show_hidden)
+        } else if !meta.is_file() {
+            Self::Error("Keine reguläre Datei".to_owned())
+        } else if meta.len() == 0 {
+            Self::Empty
+        } else {
+            Self::load_text(path, meta.len())
+        }
+    }
+
+    fn load_dir(path: &Path, show_hidden: bool) -> Self {
+        match fs_ops::read_dir(path, show_hidden) {
+            Ok(entries) if entries.is_empty() => Self::Empty,
+            Ok(mut entries) => {
+                let total = entries.len();
+                entries.truncate(MAX_ENTRIES);
+                Self::Dir { entries, total }
+            }
+            Err(error) => Self::Error(fs_ops::describe(&error)),
+        }
+    }
+
+    fn load_text(path: &Path, len: u64) -> Self {
+        let mut buf = Vec::new();
+        let read = File::open(path).and_then(|file| file.take(MAX_BYTES).read_to_end(&mut buf));
+        if let Err(error) = read {
+            return Self::Error(fs_ops::describe(&error));
+        }
+        if buf.contains(&0) {
+            return Self::Binary { size: len };
+        }
+        let text = decode(&buf, len > MAX_BYTES);
+        let lines = text
+            .lines()
+            .take(MAX_LINES)
+            .map(|line| line.replace('\t', TAB))
+            .collect();
+        Self::Text { lines }
+    }
+}
+
+/// UTF-8-Dekodierung; ein am Leseende abgeschnittenes Zeichen wird verworfen.
+fn decode(buf: &[u8], truncated: bool) -> String {
+    match std::str::from_utf8(buf) {
+        Ok(text) => text.to_owned(),
+        Err(error) if truncated && error.error_len().is_none() => {
+            String::from_utf8_lossy(buf.get(..error.valid_up_to()).unwrap_or(buf)).into_owned()
+        }
+        Err(_) => String::from_utf8_lossy(buf).into_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+    use std::io;
+
+    #[test]
+    fn text_file_is_split_into_lines_with_tabs_expanded() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let file = tmp.path().join("a.txt");
+        fs::write(&file, "eins\n\tzwei\r\ndrei")?;
+        match Preview::load(&file, false) {
+            Preview::Text { lines } => assert_eq!(lines, ["eins", "    zwei", "drei"]),
+            other => panic!("unerwartet: {other:?}"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn binary_empty_and_dir_are_detected() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let bin = tmp.path().join("b.bin");
+        fs::write(&bin, [1u8, 0, 2])?;
+        assert!(matches!(
+            Preview::load(&bin, false),
+            Preview::Binary { size: 3 }
+        ));
+
+        let empty = tmp.path().join("e");
+        fs::write(&empty, "")?;
+        assert!(matches!(Preview::load(&empty, false), Preview::Empty));
+
+        let dir = tmp.path().join("d");
+        fs::create_dir(&dir)?;
+        assert!(matches!(Preview::load(&dir, false), Preview::Empty));
+        fs::write(dir.join("x"), "")?;
+        assert!(matches!(
+            Preview::load(&dir, false),
+            Preview::Dir { total: 1, .. }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn large_files_are_cut_without_broken_characters() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let file = tmp.path().join("big.txt");
+        // „ä“ belegt 2 Bytes; die 64-KiB-Grenze fällt mitten in ein Zeichen.
+        let mut content = String::from("a");
+        content.push_str(&"ä".repeat(40_000));
+        fs::write(&file, content)?;
+        match Preview::load(&file, false) {
+            Preview::Text { lines } => {
+                assert_eq!(lines.len(), 1);
+                assert!(lines.iter().all(|line| !line.contains('\u{FFFD}')));
+            }
+            other => panic!("unerwartet: {other:?}"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn missing_path_is_an_error() {
+        assert!(matches!(
+            Preview::load(Path::new("/nonexistent/lumen"), false),
+            Preview::Error(_)
+        ));
+    }
+}

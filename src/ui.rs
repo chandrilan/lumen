@@ -1,0 +1,751 @@
+//! Zeichnet den Zustand der [`App`] in einen [`Buffer`].
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::app::{App, Confirm, Input, InputKind, Mode, count_label};
+use crate::fs_ops::{self, Entry};
+use crate::preview::Preview;
+use crate::render::{Buffer, Rect, Rgb, Style};
+use crate::theme::{
+    BASE, BLUE, CRUST, GREEN, LAVENDER, MANTLE, MAUVE, OVERLAY0, PEACH, PINK, RED, SUBTEXT0,
+    SURFACE0, SURFACE1, SURFACE2, TEAL, TEXT, YELLOW, mix,
+};
+use crate::width::{str_width, tail, truncate, truncate_start};
+
+const MIN_WIDTH: usize = 24;
+const MIN_HEIGHT: usize = 8;
+/// Ab dieser Breite erscheinen Größe und Alter neben dem Namen.
+const DETAILS_MIN_INNER: usize = 32;
+const DETAILS_WIDTH: usize = 11;
+
+pub const BASE_STYLE: Style = Style::new(TEXT, BASE);
+
+const BAR: Style = Style::new(MANTLE, MANTLE);
+
+/// Anzahl der Listenzeilen bei Terminalhöhe `height`
+/// (Kopfzeile, zwei Rahmenzeilen, Statuszeile und Eingabezeile abgezogen).
+pub fn visible_rows(height: usize) -> usize {
+    height.saturating_sub(5).max(1)
+}
+
+struct Panes {
+    parent: Option<Rect>,
+    main: Rect,
+    preview: Option<Rect>,
+}
+
+fn layout(width: usize, height: usize) -> Panes {
+    let pane_height = height.saturating_sub(3);
+    let rect = |x, w| Rect {
+        x,
+        y: 1,
+        w,
+        h: pane_height,
+    };
+    if width >= 90 {
+        let parent = width / 5;
+        let main = width * 2 / 5;
+        Panes {
+            parent: Some(rect(0, parent)),
+            main: rect(parent, main),
+            preview: Some(rect(parent + main, width - parent - main)),
+        }
+    } else if width >= 50 {
+        let main = width / 2;
+        Panes {
+            parent: None,
+            main: rect(0, main),
+            preview: Some(rect(main, width - main)),
+        }
+    } else {
+        Panes {
+            parent: None,
+            main: rect(0, width),
+            preview: None,
+        }
+    }
+}
+
+pub fn draw(app: &App, buf: &mut Buffer, now: SystemTime) {
+    let (width, height) = (buf.width(), buf.height());
+    buf.clear(BASE_STYLE);
+    if width < MIN_WIDTH || height < MIN_HEIGHT {
+        buf.put_str(0, 0, "Terminal zu klein", BASE_STYLE, width);
+        return;
+    }
+
+    draw_header(app, buf);
+    let panes = layout(width, height);
+    if let Some(rect) = panes.parent {
+        draw_parent(app, buf, rect);
+    }
+    draw_main(app, buf, panes.main, now);
+    if let Some(rect) = panes.preview {
+        draw_preview(app, buf, rect);
+    }
+    draw_status(app, buf, height - 2);
+    draw_prompt(app, buf, height - 1);
+    if matches!(app.mode, Mode::Help) {
+        draw_help(buf);
+    }
+}
+
+// ---- Bausteine ---------------------------------------------------------------
+
+fn right_aligned(buf: &mut Buffer, right: usize, y: usize, text: &str, style: Style) -> usize {
+    let width = str_width(text);
+    let x = right.saturating_sub(width);
+    buf.put_str(x, y, text, style, width)
+}
+
+fn draw_box(buf: &mut Buffer, rect: Rect, title: &str, focused: bool) {
+    if rect.w < 3 || rect.h < 3 {
+        return;
+    }
+    let border = Style::new(if focused { LAVENDER } else { SURFACE2 }, BASE);
+    let (left, right, top, bottom) = (rect.x, rect.right() - 1, rect.y, rect.bottom() - 1);
+    for x in left + 1..right {
+        buf.put_char(x, top, '─', border);
+        buf.put_char(x, bottom, '─', border);
+    }
+    for y in top + 1..bottom {
+        buf.put_char(left, y, '│', border);
+        buf.put_char(right, y, '│', border);
+    }
+    buf.put_char(left, top, '╭', border);
+    buf.put_char(right, top, '╮', border);
+    buf.put_char(left, bottom, '╰', border);
+    buf.put_char(right, bottom, '╯', border);
+
+    let room = rect.w.saturating_sub(6);
+    if room > 0 && !title.is_empty() {
+        let label = format!(" {} ", truncate(title, room));
+        let style = Style::new(if focused { LAVENDER } else { SUBTEXT0 }, BASE).bold();
+        buf.put_str(left + 2, top, &label, style, rect.w - 4);
+    }
+}
+
+fn entry_color(entry: &Entry) -> Rgb {
+    let color = if entry.is_broken {
+        RED
+    } else if entry.is_dir {
+        BLUE
+    } else if entry.is_symlink {
+        TEAL
+    } else if entry.is_executable {
+        GREEN
+    } else {
+        let ext = Path::new(&entry.name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase);
+        match ext.as_deref() {
+            Some(
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "mp3" | "flac"
+                | "ogg" | "wav" | "mp4" | "mkv" | "webm" | "mov",
+            ) => PINK,
+            Some("zip" | "tar" | "gz" | "xz" | "bz2" | "zst" | "7z" | "rar") => PEACH,
+            _ => TEXT,
+        }
+    };
+    if entry.is_hidden() {
+        mix(color, BASE, 45)
+    } else {
+        color
+    }
+}
+
+fn entry_icon(entry: &Entry) -> (char, Rgb) {
+    if entry.is_broken {
+        ('✗', RED)
+    } else if entry.is_symlink {
+        ('↪', TEAL)
+    } else if entry.is_dir {
+        ('▸', BLUE)
+    } else {
+        ('·', OVERLAY0)
+    }
+}
+
+/// Eine Zeile der Dateiliste.
+struct Row<'a> {
+    entry: &'a Entry,
+    y: usize,
+    selected: bool,
+    focused: bool,
+    marked: bool,
+    details: Option<(String, String)>,
+}
+
+fn draw_row(buf: &mut Buffer, inner: Rect, row: &Row<'_>) {
+    let bg = match (row.selected, row.focused) {
+        (true, true) => SURFACE1,
+        (true, false) => SURFACE0,
+        (false, _) => BASE,
+    };
+    buf.fill(
+        Rect {
+            x: inner.x,
+            y: row.y,
+            w: inner.w,
+            h: 1,
+        },
+        Style::new(TEXT, bg),
+    );
+    if inner.w < 6 {
+        return;
+    }
+
+    let bar = if row.selected && row.focused {
+        '▌'
+    } else {
+        ' '
+    };
+    buf.put_char(inner.x, row.y, bar, Style::new(BLUE, bg));
+    if row.marked {
+        buf.put_char(inner.x + 1, row.y, '●', Style::new(MAUVE, bg));
+    }
+    let (icon, icon_color) = entry_icon(row.entry);
+    buf.put_char(inner.x + 2, row.y, icon, Style::new(icon_color, bg));
+
+    let details_width = if row.details.is_some() {
+        DETAILS_WIDTH
+    } else {
+        0
+    };
+    let name_width = inner.w.saturating_sub(4 + details_width + 1);
+    let mut name = row.entry.name.clone();
+    if row.entry.is_dir {
+        name.push('/');
+    }
+    let mut style = Style::new(entry_color(row.entry), bg);
+    if row.selected || row.entry.is_dir {
+        style = style.bold();
+    }
+    buf.put_str(
+        inner.x + 4,
+        row.y,
+        &truncate(&name, name_width),
+        style,
+        name_width,
+    );
+
+    if let Some((size, age)) = &row.details {
+        let muted = Style::new(OVERLAY0, bg);
+        let right = inner.right();
+        let age_x = right.saturating_sub(1 + 4);
+        right_aligned(buf, age_x + 4, row.y, age, muted);
+        right_aligned(buf, age_x.saturating_sub(1), row.y, size, muted);
+    }
+}
+
+fn centered_offset(len: usize, rows: usize, selected: usize) -> usize {
+    selected
+        .saturating_sub(rows / 2)
+        .min(len.saturating_sub(rows))
+}
+
+fn tilde(path: &Path, home: Option<&PathBuf>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+fn dir_title(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || "/".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+fn centered_note(buf: &mut Buffer, inner: Rect, text: &str, style: Style) {
+    let text = truncate(text, inner.w);
+    let x = inner.x + inner.w.saturating_sub(str_width(&text)) / 2;
+    buf.put_str(x, inner.y + inner.h / 2, &text, style, inner.w);
+}
+
+// ---- Bereiche ----------------------------------------------------------------
+
+fn draw_header(app: &App, buf: &mut Buffer) {
+    let width = buf.width();
+    buf.fill(
+        Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: 1,
+        },
+        BAR,
+    );
+    let pill = Style::new(CRUST, BLUE).bold();
+    let used = buf.put_str(1, 0, " lumen ", pill, width);
+
+    let mut right = width;
+    if !app.filter.is_empty() {
+        let label = format!(" / {} ", truncate(&app.filter, 20));
+        right -= right_aligned(buf, right, 0, &label, Style::new(CRUST, YELLOW).bold()) + 1;
+    }
+    let room = right.saturating_sub(used + 4);
+    let path = truncate_start(&tilde(&app.cwd, app.home.as_ref()), room);
+    buf.put_str(used + 3, 0, &path, Style::new(TEXT, MANTLE).bold(), room);
+}
+
+fn draw_parent(app: &App, buf: &mut Buffer, rect: Rect) {
+    let title = app.cwd.parent().map(dir_title).unwrap_or_default();
+    draw_box(buf, rect, &title, false);
+    let inner = rect.inner();
+    let current = app.parent.iter().position(|entry| entry.path == app.cwd);
+    let offset = centered_offset(app.parent.len(), inner.h, current.unwrap_or(0));
+    for (row, entry) in app.parent.iter().skip(offset).take(inner.h).enumerate() {
+        let selected = current == Some(offset + row);
+        let line = Row {
+            entry,
+            y: inner.y + row,
+            selected,
+            focused: false,
+            marked: false,
+            details: None,
+        };
+        draw_row(buf, inner, &line);
+    }
+}
+
+fn draw_main(app: &App, buf: &mut Buffer, rect: Rect, now: SystemTime) {
+    draw_box(buf, rect, &dir_title(&app.cwd), true);
+    let inner = rect.inner();
+    if app.len() == 0 {
+        let note = if app.filter.is_empty() {
+            "Leerer Ordner"
+        } else {
+            "Keine Treffer"
+        };
+        centered_note(buf, inner, note, Style::new(OVERLAY0, BASE).italic());
+        return;
+    }
+    let show_details = inner.w >= DETAILS_MIN_INNER;
+    for row in 0..inner.h {
+        let index = app.scroll + row;
+        let Some(entry) = app.entry_at(index) else {
+            break;
+        };
+        let details = show_details.then(|| {
+            let size = if entry.is_dir {
+                String::new()
+            } else {
+                fs_ops::human_size(entry.size)
+            };
+            (size, fs_ops::relative_age(entry.modified, now))
+        });
+        let line = Row {
+            entry,
+            y: inner.y + row,
+            selected: index == app.selected,
+            focused: true,
+            marked: app.marks.contains(&entry.path),
+            details,
+        };
+        draw_row(buf, inner, &line);
+    }
+}
+
+fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
+    let title = app
+        .current()
+        .map(|entry| entry.name.clone())
+        .unwrap_or_default();
+    draw_box(buf, rect, &title, false);
+    let inner = rect.inner();
+    let muted = Style::new(OVERLAY0, BASE).italic();
+    if app.current().is_some_and(|entry| entry.is_broken) {
+        centered_note(buf, inner, "Defekter Symlink", Style::new(RED, BASE));
+        return;
+    }
+    match &app.preview {
+        Preview::None => {}
+        Preview::Empty => {
+            let dir = app.current().is_some_and(|entry| entry.is_dir);
+            centered_note(
+                buf,
+                inner,
+                if dir { "Leerer Ordner" } else { "Leere Datei" },
+                muted,
+            );
+        }
+        Preview::Binary { size } => {
+            centered_note(
+                buf,
+                inner,
+                &format!("Binärdatei · {}", fs_ops::human_size(*size)),
+                muted,
+            );
+        }
+        Preview::Error(reason) => centered_note(buf, inner, reason, Style::new(RED, BASE)),
+        Preview::Dir { entries, .. } => {
+            for (row, entry) in entries.iter().take(inner.h).enumerate() {
+                let line = Row {
+                    entry,
+                    y: inner.y + row,
+                    selected: false,
+                    focused: false,
+                    marked: false,
+                    details: None,
+                };
+                draw_row(buf, inner, &line);
+            }
+        }
+        Preview::Text { lines } => {
+            let gutter = lines.len().to_string().len();
+            let text_x = inner.x + gutter + 2;
+            let text_width = inner.w.saturating_sub(gutter + 3);
+            for (row, line) in lines.iter().take(inner.h).enumerate() {
+                let y = inner.y + row;
+                let number = format!("{:>gutter$}", row + 1);
+                buf.put_str(inner.x + 1, y, &number, Style::new(SURFACE2, BASE), gutter);
+                buf.put_str(text_x, y, line, Style::new(TEXT, BASE), text_width);
+            }
+        }
+    }
+}
+
+fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
+    let width = buf.width();
+    buf.fill(
+        Rect {
+            x: 0,
+            y,
+            w: width,
+            h: 1,
+        },
+        BAR,
+    );
+    let text = Style::new(SUBTEXT0, MANTLE);
+
+    let mut right = width.saturating_sub(1);
+    if app.len() > 0 {
+        let position = format!(" {}/{} ", app.selected + 1, app.len());
+        right -= right_aligned(buf, right, y, &position, Style::new(CRUST, LAVENDER).bold()) + 1;
+    }
+    let mut segments = Vec::new();
+    if !app.marks.is_empty() {
+        segments.push(format!("● {} markiert", app.marks.len()));
+    }
+    if let Some(clipboard) = &app.clipboard {
+        let verb = if clipboard.cut {
+            "ausgeschnitten"
+        } else {
+            "kopiert"
+        };
+        segments.push(format!("{} {verb}", clipboard.paths.len()));
+    }
+    if app.show_hidden {
+        segments.push("versteckte an".to_owned());
+    }
+    if !segments.is_empty() {
+        let line = segments.join("  ·  ");
+        right -= right_aligned(buf, right, y, &line, Style::new(MAUVE, MANTLE)) + 2;
+    }
+
+    let Some(entry) = app.current() else { return };
+    let detail = match &app.preview {
+        Preview::Dir { total, .. } if entry.is_dir => count_label(*total),
+        Preview::Empty if entry.is_dir => "leer".to_owned(),
+        _ => fs_ops::human_size(entry.size),
+    };
+    let line = format!(" {}  {}", entry.mode_string(), detail);
+    buf.put_str(1, y, &line, text, right.saturating_sub(1));
+}
+
+fn draw_prompt(app: &App, buf: &mut Buffer, y: usize) {
+    let width = buf.width();
+    match &app.mode {
+        Mode::Input(input) => draw_input(buf, y, input),
+        Mode::Confirm(confirm) => draw_confirm(buf, y, confirm),
+        _ => match &app.message {
+            Some(message) => {
+                let color = if message.is_error { RED } else { GREEN };
+                let glyph = if message.is_error { "✗ " } else { "✓ " };
+                let used = buf.put_str(1, y, glyph, Style::new(color, BASE).bold(), width);
+                buf.put_str(
+                    1 + used,
+                    y,
+                    &message.text,
+                    Style::new(color, BASE),
+                    width.saturating_sub(used + 2),
+                );
+            }
+            None => draw_hints(buf, y),
+        },
+    }
+}
+
+fn draw_hints(buf: &mut Buffer, y: usize) {
+    const HINTS: [(&str, &str); 7] = [
+        ("↑↓", "wählen"),
+        ("←→", "Ordner"),
+        ("Space", "markieren"),
+        ("y x p", "kopieren"),
+        ("d", "löschen"),
+        ("?", "Hilfe"),
+        ("q", "beenden"),
+    ];
+    let width = buf.width();
+    let mut x = 1;
+    for (key, label) in HINTS {
+        let needed = str_width(key) + 1 + str_width(label) + 3;
+        if x + needed > width {
+            break;
+        }
+        x += buf.put_str(x, y, key, Style::new(LAVENDER, BASE).bold(), width);
+        x += buf.put_str(
+            x,
+            y,
+            &format!(" {label}   "),
+            Style::new(OVERLAY0, BASE),
+            width,
+        );
+    }
+}
+
+fn draw_input(buf: &mut Buffer, y: usize, input: &Input) {
+    let width = buf.width();
+    let label = match input.kind {
+        InputKind::Rename(_) => " Umbenennen ",
+        InputKind::NewFile => " Neue Datei ",
+        InputKind::NewDir => " Neuer Ordner ",
+        InputKind::Filter => " Filter ",
+    };
+    let used = buf.put_str(1, y, label, Style::new(CRUST, MAUVE).bold(), width);
+    let x = 1 + used + 1;
+    let room = width.saturating_sub(x + 1);
+    if room < 2 {
+        return;
+    }
+
+    let before: String = input.text.iter().take(input.cursor).collect();
+    let after: String = input.text.iter().skip(input.cursor).collect();
+    let before = tail(&before, room - 1);
+    let text_style = Style::new(TEXT, BASE);
+    let mut at = x + buf.put_str(x, y, &before, text_style, room - 1);
+
+    let under = after.chars().next().unwrap_or(' ');
+    buf.put_char(at, y, under, text_style.inverted());
+    at += crate::width::char_width(under).max(1);
+    let rest: String = after.chars().skip(1).collect();
+    buf.put_str(at, y, &rest, text_style, (x + room).saturating_sub(at));
+}
+
+fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
+    let width = buf.width();
+    let subject = match confirm.paths.as_slice() {
+        [single] => format!(
+            "„{}“",
+            single
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        ),
+        many => format!("{} Einträge", many.len()),
+    };
+    let (question, color) = if confirm.permanent {
+        (format!("{subject} endgültig löschen?"), RED)
+    } else {
+        (format!("{subject} in den Papierkorb verschieben?"), YELLOW)
+    };
+    let used = buf.put_str(1, y, " ! ", Style::new(CRUST, color).bold(), width);
+    let room = width.saturating_sub(used + 22);
+    let shown = truncate(&question, room);
+    let mut x = 1 + used + 1;
+    x += buf.put_str(x, y, &shown, Style::new(color, BASE).bold(), room);
+    x += buf.put_str(x + 2, y, "[j]", Style::new(GREEN, BASE).bold(), width) + 2;
+    x += buf.put_str(x + 1, y, "Ja", Style::new(OVERLAY0, BASE), width) + 1;
+    x += buf.put_str(x + 2, y, "[n]", Style::new(RED, BASE).bold(), width) + 2;
+    buf.put_str(
+        x + 1,
+        y,
+        "Nein",
+        Style::new(OVERLAY0, BASE),
+        width.saturating_sub(x + 1),
+    );
+}
+
+fn draw_help(buf: &mut Buffer) {
+    const LINES: [(&str, &str); 24] = [
+        ("Navigation", ""),
+        ("↑ ↓  j k", "Auswählen"),
+        ("← h  Backspace", "Ordner zurück"),
+        ("→ l  Enter", "Öffnen / hinein"),
+        ("g G  Home End", "Anfang / Ende"),
+        ("PgUp PgDn", "Seitenweise"),
+        ("~", "Home-Ordner"),
+        ("Ansicht", ""),
+        (".", "Versteckte Dateien"),
+        ("/", "Filtern"),
+        ("R  F5", "Neu laden"),
+        ("Dateien", ""),
+        ("Space", "Markieren"),
+        ("a", "Alle markieren"),
+        ("y  x  p", "Kopieren · Ausschneiden · Einfügen"),
+        ("d  D", "Papierkorb · Endgültig löschen"),
+        ("r  F2", "Umbenennen"),
+        ("n  N", "Neue Datei · Neuer Ordner"),
+        ("Sonstiges", ""),
+        ("Esc", "Filter · Markierung aufheben"),
+        ("?  F1", "Diese Hilfe"),
+        ("q  Ctrl-C", "Beenden"),
+        ("", ""),
+        ("", "Beliebige Taste schließt die Hilfe"),
+    ];
+    let (width, height) = (buf.width(), buf.height());
+    let w = 62.min(width.saturating_sub(2));
+    let h = (LINES.len() + 2).min(height.saturating_sub(2));
+    let rect = Rect {
+        x: (width - w) / 2,
+        y: (height - h) / 2,
+        w,
+        h,
+    };
+    buf.fill(rect, BASE_STYLE);
+    draw_box(buf, rect, "Tastenkürzel", true);
+
+    let inner = rect.inner();
+    for (row, (key, label)) in LINES.iter().take(inner.h).enumerate() {
+        let y = inner.y + row;
+        if label.is_empty() {
+            buf.put_str(
+                inner.x + 1,
+                y,
+                key,
+                Style::new(MAUVE, BASE).bold(),
+                inner.w.saturating_sub(2),
+            );
+        } else {
+            buf.put_str(inner.x + 2, y, key, Style::new(LAVENDER, BASE).bold(), 16);
+            buf.put_str(
+                inner.x + 19,
+                y,
+                label,
+                Style::new(SUBTEXT0, BASE),
+                inner.w.saturating_sub(20),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::Key;
+    use crate::render::Screen;
+    use crate::testutil::TempDir;
+    use std::fs;
+    use std::io;
+
+    fn rendered(app: &App, width: usize, height: usize) -> Vec<String> {
+        let mut screen = Screen::new(width, height, BASE_STYLE);
+        draw(app, screen.back_mut(), SystemTime::now());
+        screen.back_mut().text_lines()
+    }
+
+    fn sample() -> io::Result<(TempDir, App)> {
+        let tmp = TempDir::new()?;
+        fs::create_dir(tmp.path().join("docs"))?;
+        fs::write(tmp.path().join("hello.txt"), "erste Zeile\nzweite Zeile")?;
+        fs::write(tmp.path().join("日本語.txt"), "")?;
+        let app = App::new(tmp.path())?;
+        Ok((tmp, app))
+    }
+
+    #[test]
+    fn visible_rows_matches_layout() {
+        for height in MIN_HEIGHT..60 {
+            let pane = layout(100, height).main;
+            assert_eq!(pane.inner().h, visible_rows(height), "Höhe {height}");
+        }
+    }
+
+    #[test]
+    fn layout_adapts_to_width() {
+        assert!(layout(120, 30).parent.is_some());
+        let medium = layout(70, 30);
+        assert!(medium.parent.is_none() && medium.preview.is_some());
+        let narrow = layout(40, 30);
+        assert!(narrow.preview.is_none());
+        assert_eq!(narrow.main.w, 40);
+    }
+
+    #[test]
+    fn three_pane_screen_shows_entries_and_preview() -> io::Result<()> {
+        let (_tmp, mut app) = sample()?;
+        app.set_rows(visible_rows(24));
+        app.handle_key(Key::Char('j'));
+        let screen = rendered(&app, 110, 24).join("\n");
+        assert!(screen.contains("lumen"));
+        assert!(screen.contains("docs/"));
+        assert!(screen.contains("hello.txt"));
+        assert!(screen.contains("日本語.txt"));
+        assert!(screen.contains("erste Zeile"));
+        assert!(screen.contains("╭") && screen.contains("╯"));
+        assert!(screen.contains("2/3"));
+        Ok(())
+    }
+
+    #[test]
+    fn tiny_terminal_shows_notice() -> io::Result<()> {
+        let (_tmp, app) = sample()?;
+        assert!(rendered(&app, 10, 4)[0].starts_with("Terminal z"));
+        assert!(rendered(&app, 40, 4)[0].starts_with("Terminal zu klein"));
+        Ok(())
+    }
+
+    #[test]
+    fn help_overlay_is_drawn_on_top() -> io::Result<()> {
+        let (_tmp, mut app) = sample()?;
+        app.handle_key(Key::Char('?'));
+        let screen = rendered(&app, 100, 30).join("\n");
+        assert!(screen.contains("Tastenkürzel"));
+        assert!(screen.contains("Beliebige Taste"));
+        Ok(())
+    }
+
+    #[test]
+    fn prompts_render_their_state() -> io::Result<()> {
+        let (_tmp, mut app) = sample()?;
+        app.handle_key(Key::Char('n'));
+        app.handle_key(Key::Char('x'));
+        let lines = rendered(&app, 80, 24);
+        assert!(
+            lines
+                .last()
+                .is_some_and(|line| line.contains("Neue Datei") && line.contains('x'))
+        );
+
+        app.handle_key(Key::Esc);
+        app.handle_key(Key::Char('D'));
+        let lines = rendered(&app, 80, 24);
+        assert!(
+            lines
+                .last()
+                .is_some_and(|line| line.contains("endgültig löschen"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn centered_offset_keeps_selection_in_the_middle() {
+        assert_eq!(centered_offset(100, 10, 0), 0);
+        assert_eq!(centered_offset(100, 10, 50), 45);
+        assert_eq!(centered_offset(100, 10, 99), 90);
+        assert_eq!(centered_offset(5, 10, 3), 0);
+    }
+
+    #[test]
+    fn tilde_replaces_home() {
+        let home = PathBuf::from("/home/me");
+        assert_eq!(tilde(Path::new("/home/me"), Some(&home)), "~");
+        assert_eq!(tilde(Path::new("/home/me/src"), Some(&home)), "~/src");
+        assert_eq!(tilde(Path::new("/etc"), Some(&home)), "/etc");
+        assert_eq!(tilde(Path::new("/home/me"), None), "/home/me");
+    }
+}

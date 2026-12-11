@@ -1,0 +1,578 @@
+//! Dateisystem: Verzeichnisse lesen, sortieren, kopieren, verschieben, löschen.
+
+use std::cmp::Ordering;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::iter::Peekable;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::str::Chars;
+use std::thread;
+use std::time::SystemTime;
+
+/// Ein Eintrag in einem Verzeichnis.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    /// Ordner (Symlinks auf Ordner zählen mit).
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    /// Symlink, dessen Ziel nicht existiert.
+    pub is_broken: bool,
+    pub is_executable: bool,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+    pub mode: u32,
+}
+
+impl Entry {
+    fn from_path(path: PathBuf, name: String) -> Option<Self> {
+        let link_meta = fs::symlink_metadata(&path).ok()?;
+        let is_symlink = link_meta.file_type().is_symlink();
+        let (meta, is_broken) = if is_symlink {
+            match fs::metadata(&path) {
+                Ok(target) => (target, false),
+                Err(_) => (link_meta, true),
+            }
+        } else {
+            (link_meta, false)
+        };
+        let mode = meta.permissions().mode();
+        Some(Self {
+            name,
+            is_dir: meta.is_dir(),
+            is_symlink,
+            is_broken,
+            is_executable: meta.is_file() && mode & 0o111 != 0,
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            mode,
+            path,
+        })
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.name.starts_with('.')
+    }
+
+    /// Rechte im `ls -l`-Stil, z. B. `drwxr-xr-x`.
+    pub fn mode_string(&self) -> String {
+        const BITS: [(u32, char); 9] = [
+            (0o400, 'r'),
+            (0o200, 'w'),
+            (0o100, 'x'),
+            (0o040, 'r'),
+            (0o020, 'w'),
+            (0o010, 'x'),
+            (0o004, 'r'),
+            (0o002, 'w'),
+            (0o001, 'x'),
+        ];
+        let kind = if self.is_symlink {
+            'l'
+        } else if self.is_dir {
+            'd'
+        } else {
+            '-'
+        };
+        let mut out = String::with_capacity(10);
+        out.push(kind);
+        for (bit, symbol) in BITS {
+            out.push(if self.mode & bit != 0 { symbol } else { '-' });
+        }
+        out
+    }
+}
+
+/// Liest ein Verzeichnis: Ordner zuerst, dann natürlich sortiert (`a2` vor `a10`).
+pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for item in fs::read_dir(path)? {
+        // Einzelne unlesbare Einträge werden übersprungen, nicht das ganze Verzeichnis.
+        let Ok(item) = item else { continue };
+        let name = item.file_name().to_string_lossy().into_owned();
+        if !show_hidden && name.starts_with('.') {
+            continue;
+        }
+        if let Some(entry) = Entry::from_path(item.path(), name) {
+            entries.push(entry);
+        }
+    }
+    entries.sort_by(compare_entries);
+    Ok(entries)
+}
+
+fn compare_entries(a: &Entry, b: &Entry) -> Ordering {
+    b.is_dir
+        .cmp(&a.is_dir)
+        .then_with(|| natural_cmp(&a.name, &b.name))
+        .then_with(|| a.name.cmp(&b.name))
+}
+
+fn take_digits(chars: &mut Peekable<Chars<'_>>) -> String {
+    let mut digits = String::new();
+    while let Some(&c) = chars.peek() {
+        if !c.is_ascii_digit() {
+            break;
+        }
+        digits.push(c);
+        chars.next();
+    }
+    digits.trim_start_matches('0').to_owned()
+}
+
+/// Natürlicher Vergleich ohne Beachtung der Groß-/Kleinschreibung.
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let (da, db) = (take_digits(&mut a), take_digits(&mut b));
+                let order = da.len().cmp(&db.len()).then_with(|| da.cmp(&db));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let order = x.to_lowercase().cmp(y.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+/// Größe kompakt, z. B. `512B`, `1.5K`, `42M`.
+pub fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["K", "M", "G", "T", "P"];
+    if bytes < 1024 {
+        return format!("{bytes}B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let suffix = UNITS.get(unit).copied().unwrap_or("?");
+    if value < 10.0 {
+        format!("{value:.1}{suffix}")
+    } else {
+        format!("{value:.0}{suffix}")
+    }
+}
+
+/// Alter relativ zu `now`, z. B. `now`, `5m`, `3h`, `12d`, `4mo`, `2y`.
+pub fn relative_age(modified: Option<SystemTime>, now: SystemTime) -> String {
+    let Some(modified) = modified else {
+        return "–".to_owned();
+    };
+    let secs = now.duration_since(modified).map_or(0, |age| age.as_secs());
+    match secs {
+        0..=59 => "now".to_owned(),
+        60..=3_599 => format!("{}m", secs / 60),
+        3_600..=86_399 => format!("{}h", secs / 3_600),
+        86_400..=2_591_999 => format!("{}d", secs / 86_400),
+        2_592_000..=31_103_999 => format!("{}mo", secs / 2_592_000),
+        _ => format!("{}y", secs / 31_536_000),
+    }
+}
+
+/// Fehlertext für die Anzeige.
+pub fn describe(error: &io::Error) -> String {
+    match error.kind() {
+        ErrorKind::PermissionDenied => "Zugriff verweigert".to_owned(),
+        ErrorKind::NotFound => "Nicht gefunden".to_owned(),
+        ErrorKind::AlreadyExists => "Existiert bereits".to_owned(),
+        _ => error.to_string(),
+    }
+}
+
+/// Prüft einen Namen für Umbenennen und Neuanlage.
+pub fn validate_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        Err("Name darf nicht leer sein".to_owned())
+    } else if name.contains('/') || name.contains('\0') {
+        Err("Name darf kein „/“ enthalten".to_owned())
+    } else if name == "." || name == ".." {
+        Err("Ungültiger Name".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+/// Existiert etwas an diesem Pfad? Symlinks werden nicht verfolgt.
+pub fn exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+pub fn create_file(path: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(drop)
+}
+
+pub fn create_dir(path: &Path) -> io::Result<()> {
+    fs::create_dir(path)
+}
+
+/// Benennt um, ohne ein bestehendes Ziel stillschweigend zu überschreiben.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    if exists(to) {
+        return Err(io::Error::from(ErrorKind::AlreadyExists));
+    }
+    fs::rename(from, to)
+}
+
+/// Freier Zielpfad in `dir`: bei Namenskonflikt `name (copy)`, `name (copy 2)` …
+pub fn unique_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
+    let first = dir.join(name);
+    if !exists(&first) {
+        return first;
+    }
+    let path = Path::new(name);
+    let (stem, ext) = if is_dir {
+        (name, None)
+    } else {
+        (path.file_stem().unwrap_or(name), path.extension())
+    };
+    (1u32..)
+        .map(|n| {
+            let mut candidate = OsString::from(stem);
+            candidate.push(if n == 1 {
+                " (copy)".to_owned()
+            } else {
+                format!(" (copy {n})")
+            });
+            if let Some(ext) = ext {
+                candidate.push(".");
+                candidate.push(ext);
+            }
+            dir.join(candidate)
+        })
+        .find(|candidate| !exists(candidate))
+        .unwrap_or(first)
+}
+
+/// Kopiert Datei, Ordner (rekursiv) oder Symlink (als Symlink).
+pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    let kind = meta.file_type();
+    if kind.is_symlink() {
+        symlink(fs::read_link(src)?, dest)
+    } else if kind.is_dir() {
+        if dest.starts_with(src) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "Ordner kann nicht in sich selbst kopiert werden",
+            ));
+        }
+        fs::create_dir(dest)?;
+        for item in fs::read_dir(src)? {
+            let item = item?;
+            copy_path(&item.path(), &dest.join(item.file_name()))?;
+        }
+        // Erst am Ende, damit auch schreibgeschützte Ordner befüllt werden können.
+        fs::set_permissions(dest, meta.permissions())
+    } else if kind.is_file() {
+        fs::copy(src, dest).map(drop)
+    } else {
+        Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "Spezialdatei kann nicht kopiert werden",
+        ))
+    }
+}
+
+/// Verschiebt; über Dateisystemgrenzen hinweg durch Kopieren und Löschen.
+pub fn move_path(src: &Path, dest: &Path) -> io::Result<()> {
+    match fs::rename(src, dest) {
+        Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+            copy_path(src, dest)?;
+            remove_path(src)
+        }
+        other => other,
+    }
+}
+
+/// Löscht endgültig (Ordner rekursiv, Symlinks ohne ihr Ziel).
+pub fn remove_path(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Verschiebt in den Papierkorb (über `gio trash`, auf Fedora in `glib2` enthalten).
+pub fn trash(path: &Path) -> io::Result<()> {
+    let output = Command::new("gio")
+        .arg("trash")
+        .arg("--")
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                io::Error::new(ErrorKind::NotFound, "„gio“ nicht gefunden (Paket glib2)")
+            } else {
+                error
+            }
+        })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reason = stderr
+        .lines()
+        .next()
+        .unwrap_or("Papierkorb nicht verfügbar");
+    Err(io::Error::other(reason.to_owned()))
+}
+
+/// Öffnet mit der Standardanwendung (`xdg-open`), losgelöst vom Terminal.
+pub fn open_detached(path: &Path) -> io::Result<()> {
+    let mut child = Command::new("xdg-open")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    // Der Thread räumt den Prozess ab, damit kein Zombie zurückbleibt.
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+    use std::time::Duration;
+
+    #[test]
+    fn natural_order_compares_numbers_by_value() {
+        assert_eq!(natural_cmp("file2", "file10"), Ordering::Less);
+        assert_eq!(natural_cmp("file10", "file2"), Ordering::Greater);
+        assert_eq!(natural_cmp("a007", "a7"), Ordering::Equal);
+    }
+
+    #[test]
+    fn natural_order_ignores_case() {
+        assert_eq!(natural_cmp("Beta", "alpha"), Ordering::Greater);
+        assert_eq!(natural_cmp("ALPHA", "alpha"), Ordering::Equal);
+    }
+
+    #[test]
+    fn natural_order_handles_huge_numbers() {
+        let big = "9".repeat(60);
+        let bigger = format!("1{}", "0".repeat(60));
+        assert_eq!(natural_cmp(&big, &bigger), Ordering::Less);
+    }
+
+    #[test]
+    fn human_size_formats() {
+        assert_eq!(human_size(0), "0B");
+        assert_eq!(human_size(1023), "1023B");
+        assert_eq!(human_size(1024), "1.0K");
+        assert_eq!(human_size(1536), "1.5K");
+        assert_eq!(human_size(10 * 1024), "10K");
+        assert_eq!(human_size(5 * 1024 * 1024), "5.0M");
+        assert_eq!(human_size(u64::MAX), "16384P");
+    }
+
+    #[test]
+    fn relative_age_buckets() {
+        let now = SystemTime::now();
+        let ago = |secs: u64| Some(now - Duration::from_secs(secs));
+        assert_eq!(relative_age(ago(5), now), "now");
+        assert_eq!(relative_age(ago(300), now), "5m");
+        assert_eq!(relative_age(ago(7_200), now), "2h");
+        assert_eq!(relative_age(ago(3 * 86_400), now), "3d");
+        assert_eq!(relative_age(ago(90 * 86_400), now), "3mo");
+        assert_eq!(relative_age(ago(800 * 86_400), now), "2y");
+        assert_eq!(relative_age(None, now), "–");
+        assert_eq!(
+            relative_age(Some(now + Duration::from_secs(60)), now),
+            "now"
+        );
+    }
+
+    #[test]
+    fn validate_name_rules() {
+        assert!(validate_name("notes.txt").is_ok());
+        assert!(validate_name("").is_err());
+        assert!(validate_name("a/b").is_err());
+        assert!(validate_name("..").is_err());
+        assert!(validate_name(".").is_err());
+    }
+
+    #[test]
+    fn read_dir_sorts_dirs_first_and_hides_dotfiles() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        fs::write(tmp.path().join("b10.txt"), "")?;
+        fs::write(tmp.path().join("b2.txt"), "")?;
+        fs::write(tmp.path().join(".hidden"), "")?;
+        fs::create_dir(tmp.path().join("zdir"))?;
+
+        let names = |show_hidden| -> io::Result<Vec<String>> {
+            Ok(read_dir(tmp.path(), show_hidden)?
+                .into_iter()
+                .map(|e| e.name)
+                .collect())
+        };
+        assert_eq!(names(false)?, ["zdir", "b2.txt", "b10.txt"]);
+        assert_eq!(names(true)?, ["zdir", ".hidden", "b2.txt", "b10.txt"]);
+        Ok(())
+    }
+
+    #[test]
+    fn entry_reports_kind_and_mode() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let file = tmp.path().join("run.sh");
+        fs::write(&file, "#!/bin/sh")?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+        symlink(&file, tmp.path().join("link"))?;
+        symlink(tmp.path().join("missing"), tmp.path().join("dead"))?;
+
+        let entries = read_dir(tmp.path(), false)?;
+        let find = |name: &str| entries.iter().find(|e| e.name == name);
+        let script = find("run.sh").ok_or_else(|| io::Error::other("run.sh fehlt"))?;
+        assert!(script.is_executable);
+        assert_eq!(script.mode_string(), "-rwxr-xr-x");
+        let link = find("link").ok_or_else(|| io::Error::other("link fehlt"))?;
+        assert!(link.is_symlink && !link.is_broken);
+        let dead = find("dead").ok_or_else(|| io::Error::other("dead fehlt"))?;
+        assert!(dead.is_symlink && dead.is_broken);
+        Ok(())
+    }
+
+    #[test]
+    fn unique_path_numbers_conflicts() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let dir = tmp.path();
+        assert_eq!(
+            unique_path(dir, OsStr::new("a.txt"), false),
+            dir.join("a.txt")
+        );
+
+        fs::write(dir.join("a.txt"), "")?;
+        assert_eq!(
+            unique_path(dir, OsStr::new("a.txt"), false),
+            dir.join("a (copy).txt")
+        );
+
+        fs::write(dir.join("a (copy).txt"), "")?;
+        assert_eq!(
+            unique_path(dir, OsStr::new("a.txt"), false),
+            dir.join("a (copy 2).txt")
+        );
+
+        fs::create_dir(dir.join("pics.d"))?;
+        assert_eq!(
+            unique_path(dir, OsStr::new("pics.d"), true),
+            dir.join("pics.d (copy)")
+        );
+
+        fs::write(dir.join(".rc"), "")?;
+        assert_eq!(
+            unique_path(dir, OsStr::new(".rc"), false),
+            dir.join(".rc (copy)")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn copy_path_copies_trees_and_symlinks() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("sub"))?;
+        fs::write(src.join("sub/file.txt"), "inhalt")?;
+        symlink("sub/file.txt", src.join("link"))?;
+
+        let dest = tmp.path().join("dest");
+        copy_path(&src, &dest)?;
+        assert_eq!(fs::read_to_string(dest.join("sub/file.txt"))?, "inhalt");
+        assert_eq!(fs::read_link(dest.join("link"))?, Path::new("sub/file.txt"));
+        Ok(())
+    }
+
+    #[test]
+    fn copy_path_rejects_copy_into_itself() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let src = tmp.path().join("src");
+        fs::create_dir(&src)?;
+        let error = copy_path(&src, &src.join("inner")).err();
+        assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::InvalidInput));
+        Ok(())
+    }
+
+    #[test]
+    fn rename_refuses_to_overwrite() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        fs::write(&a, "a")?;
+        fs::write(&b, "b")?;
+        let error = rename(&a, &b).err();
+        assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::AlreadyExists));
+        assert_eq!(fs::read_to_string(&b)?, "b");
+
+        let c = tmp.path().join("c");
+        rename(&a, &c)?;
+        assert!(!exists(&a) && exists(&c));
+        Ok(())
+    }
+
+    #[test]
+    fn move_path_moves_within_filesystem() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let (src, dest) = (tmp.path().join("x"), tmp.path().join("y"));
+        fs::write(&src, "x")?;
+        move_path(&src, &dest)?;
+        assert!(!exists(&src));
+        assert_eq!(fs::read_to_string(&dest)?, "x");
+        Ok(())
+    }
+
+    #[test]
+    fn remove_path_deletes_trees_and_keeps_symlink_targets() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let keep = tmp.path().join("keep");
+        fs::write(&keep, "bleibt")?;
+        let dir = tmp.path().join("dir");
+        fs::create_dir_all(dir.join("nested"))?;
+        fs::write(dir.join("nested/f"), "")?;
+        symlink(&keep, dir.join("link"))?;
+
+        remove_path(&dir)?;
+        assert!(!exists(&dir));
+        assert_eq!(fs::read_to_string(&keep)?, "bleibt");
+        Ok(())
+    }
+
+    #[test]
+    fn create_file_refuses_existing() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let path = tmp.path().join("new");
+        create_file(&path)?;
+        assert_eq!(
+            create_file(&path).err().map(|e| e.kind()),
+            Some(ErrorKind::AlreadyExists)
+        );
+        Ok(())
+    }
+}
