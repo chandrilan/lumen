@@ -14,15 +14,15 @@ Linux · Rust · GPL-3.0-or-later
 
 Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers ins Terminal: links der Kontext, in der Mitte die Dateiliste, rechts die Vorschau. Die Oberfläche bleibt auch bei schmalen Terminals sinnvoll nutzbar und zeichnet nur geänderte Zellen neu.
 
-> **Release-Linie:** 1.0.0 · Linux-only · Rust 1.87+
+> **Release-Linie:** 1.1.0 · Linux-only · Rust 1.87+
 
 ## Auf einen Blick
 
 - **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel und Sprung ins Home-Verzeichnis.
-- **Schneller Überblick:** Ordner zuerst, natürliche Sortierung, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status.
+- **Schneller Überblick:** Ordner zuerst, umschaltbare Sortierung nach Name, Größe oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status.
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
-- **Schnelles Finden:** Live-Filter und Anzeige versteckter Dateien.
+- **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Eine rekursive Volltextsuche ist noch nicht enthalten.
 - **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
 - **Schlank:** Rust-Binary, keine Runtime, keine Netzwerkverbindung und kein Hintergrunddienst.
 
@@ -80,6 +80,8 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `PgUp` `PgDn` | Seitenweise navigieren |
 | `Ctrl-U` `Ctrl-D` | Halbe Seite hoch / runter |
 | `~` | Home-Verzeichnis |
+| `f` / `F` | Verzeichnis als Favorit speichern/entfernen; nächsten Favoriten öffnen |
+| `s` | Sortierung nach Name / Größe / Änderungszeit wechseln |
 | `:` | Absoluten oder relativen Pfad direkt öffnen |
 | `.` | Versteckte Dateien ein-/ausblenden |
 | `/` | Live-Filter starten |
