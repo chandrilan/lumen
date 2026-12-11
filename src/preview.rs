@@ -32,6 +32,8 @@ impl Preview {
         }
         if entry.is_dir {
             Self::load_dir(&entry.path, show_hidden)
+        } else if entry.mode & 0o170000 != 0o100000 {
+            Self::Error("Keine reguläre Datei".to_owned())
         } else if fs_ops::archive_kind(&entry.path).is_some() {
             Self::load_archive(&entry.path)
         } else if entry.size == 0 {
