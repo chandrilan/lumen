@@ -1270,7 +1270,10 @@ mod tests {
         app.select(index);
         press(&mut app, &[Key::Enter, Key::Enter]);
         assert_eq!(names(&app), ["from-archive.txt"]);
-        press(&mut app, &[Key::Char('y'), Key::Left, Key::Left, Key::Char('p')]);
+        press(
+            &mut app,
+            &[Key::Char('y'), Key::Left, Key::Left, Key::Char('p')],
+        );
         assert_eq!(
             fs::read_to_string(tmp.path().join("from-archive.txt"))?,
             "copy me"
