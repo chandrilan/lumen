@@ -88,6 +88,57 @@ impl Entry {
     }
 }
 
+/// Sucht mit ripgrep rekursiv in Textdateien. Dateinamen werden NUL-getrennt
+/// übertragen, damit auch Zeilenumbrüche und Nicht-UTF-8-Pfade erhalten bleiben.
+pub fn search_content(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let output = Command::new("rg")
+        .args([
+            "--files-with-matches",
+            "--null",
+            "--hidden",
+            "--fixed-strings",
+            "--ignore-case",
+            "--glob",
+            "!.git/**",
+            "--",
+        ])
+        .arg(query)
+        .arg(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                io::Error::new(ErrorKind::NotFound, "ripgrep (rg) ist nicht installiert")
+            } else {
+                error
+            }
+        })?;
+    if !output.status.success() && output.status.code() != Some(1) {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        ));
+    }
+    let mut entries = Vec::new();
+    for bytes in output.stdout.split(|byte| *byte == 0).filter(|part| !part.is_empty()) {
+        let path = PathBuf::from(OsString::from_vec(bytes.to_vec()));
+        let path = if path.is_absolute() { path } else { root.join(path) };
+        if let Some(entry) = Entry::from_path(path, path_name(&path)) {
+            if !entry.is_dir {
+                entries.push(entry);
+            }
+        }
+    }
+    entries.sort_by(compare_entries);
+    Ok(entries)
+}
+
+fn path_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
 /// Liest ein Verzeichnis: Ordner zuerst, dann natürlich sortiert (`a2` vor `a10`).
 pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
