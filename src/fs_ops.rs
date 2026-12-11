@@ -1187,11 +1187,11 @@ pub fn make_archive_files_read_only(root: &Path) -> io::Result<()> {
             make_archive_files_read_only(&path)?;
             let metadata = fs::metadata(&path)?;
             let mut permissions = metadata.permissions();
-            permissions.set_mode((permissions.mode() | 0o500) & !0o222);
+            permissions.set_mode((permissions.mode() | 0o500) & !0o7222);
             fs::set_permissions(&path, permissions)?;
         } else if metadata.is_file() {
             let mut permissions = metadata.permissions();
-            permissions.set_mode((permissions.mode() | 0o400) & !0o222);
+            permissions.set_mode((permissions.mode() | 0o400) & !0o7222);
             fs::set_permissions(path, permissions)?;
         }
     }
