@@ -38,6 +38,8 @@ Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgeh
 
 Der Filter sucht ohne Beachtung der Groß-/Kleinschreibung im angezeigten Namen. Er ist kein rekursiver Volltext- oder Dateiinhaltsindex.
 
+Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Home-Verzeichnis expandiert. Bei Eingabe eines Dateipfads öffnet Lumen den Elternordner und wählt die Datei aus.
+
 ## Mehrfachauswahl und Dateioperationen
 
 1. Mit \`Space\` den aktuellen Eintrag markieren. Die Auswahl springt anschließend zum nächsten Eintrag.
