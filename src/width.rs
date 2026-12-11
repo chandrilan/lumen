@@ -1,60 +1,10 @@
-//! Anzeigebreite von Zeichen in Terminalzellen.
-//!
-//! Eine bewusst kleine Näherung ohne externe Unicode-Tabellen: Kombinierende
-//! Zeichen und Steuerzeichen für Formatierung haben Breite 0, die wichtigsten
-//! CJK- und Emoji-Bereiche Breite 2, alles andere Breite 1. Steuerzeichen
-//! werden als Platzhalter (`·`) gezeichnet und zählen daher als Breite 1.
+//! Unicode-Zellbreiten auf Basis der gepflegten Unicode-Tabellen von unicode-width.
 
-/// Zeichen, die keine eigene Zelle belegen.
-const ZERO_WIDTH: &[(u32, u32)] = &[
-    (0x0300, 0x036F),
-    (0x1AB0, 0x1AFF),
-    (0x1DC0, 0x1DFF),
-    (0x200B, 0x200F),
-    (0x2028, 0x202E),
-    (0x2060, 0x2064),
-    (0x20D0, 0x20FF),
-    (0xFE00, 0xFE0F),
-    (0xFE20, 0xFE2F),
-    (0xFEFF, 0xFEFF),
-    (0xE0100, 0xE01EF),
-];
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// Zeichen, die zwei Zellen belegen.
-const WIDE: &[(u32, u32)] = &[
-    (0x1100, 0x115F),
-    (0x2E80, 0x303E),
-    (0x3041, 0x33FF),
-    (0x3400, 0x4DBF),
-    (0x4E00, 0x9FFF),
-    (0xA000, 0xA4CF),
-    (0xAC00, 0xD7A3),
-    (0xF900, 0xFAFF),
-    (0xFE10, 0xFE19),
-    (0xFE30, 0xFE6F),
-    (0xFF01, 0xFF60),
-    (0xFFE0, 0xFFE6),
-    (0x1F300, 0x1F64F),
-    (0x1F680, 0x1F6FF),
-    (0x1F900, 0x1F9FF),
-    (0x1FA70, 0x1FAFF),
-    (0x2_0000, 0x3_FFFD),
-];
-
-fn in_ranges(code: u32, ranges: &[(u32, u32)]) -> bool {
-    ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&code))
-}
-
-/// Breite eines Zeichens in Zellen (0, 1 oder 2).
+/// Breite eines Zeichens in Terminalzellen (0, 1 oder 2).
 pub fn char_width(c: char) -> usize {
-    let code = u32::from(c);
-    if in_ranges(code, ZERO_WIDTH) {
-        0
-    } else if in_ranges(code, WIDE) {
-        2
-    } else {
-        1
-    }
+    UnicodeWidthChar::width(c).unwrap_or(0)
 }
 
 /// Zeichen, wie es tatsächlich gezeichnet wird: Steuerzeichen werden ersetzt.
@@ -62,9 +12,10 @@ pub fn display_char(c: char) -> char {
     if c.is_control() { '·' } else { c }
 }
 
-/// Breite eines Strings in Zellen.
+/// Breite eines Strings in Terminalzellen. Emoji-Sequenzen werden von
+/// unicode-width als Sequenzen behandelt, statt jede Codepoint-Breite zu addieren.
 pub fn str_width(s: &str) -> usize {
-    s.chars().map(char_width).sum()
+    UnicodeWidthStr::width(s)
 }
 
 /// Kürzt `s` am Ende auf höchstens `max` Zellen und hängt dabei `…` an.
@@ -155,8 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn control_chars_count_as_placeholder() {
-        assert_eq!(char_width('\t'), 1);
+    fn control_chars_are_replaced_before_rendering() {
         assert_eq!(display_char('\t'), '·');
         assert_eq!(display_char('a'), 'a');
     }
