@@ -29,9 +29,7 @@ fn admin_session_active() -> bool {
 
 fn helper_output(operation: &str, args: &[&OsStr]) -> io::Result<Output> {
     if !admin_session_active() {
-        return Err(io::Error::other(
-            "Admin-Sitzung nicht aktiviert (Taste !)",
-        ));
+        return Err(io::Error::other("Admin-Sitzung nicht aktiviert (Taste !)"));
     }
     let executable = std::env::current_exe()?;
     let output = Command::new("sudo")
