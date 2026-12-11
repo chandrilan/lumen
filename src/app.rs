@@ -415,10 +415,10 @@ impl App {
                 .get(&entry.path)
                 .copied()
                 .or_else(|| {
-                let result = fs_ops::directory_stats(&entry.path).ok();
-                if let Some(value) = result {
-                    self.stats_cache.insert(entry.path.clone(), value);
-                }
+                    let result = fs_ops::directory_stats(&entry.path).ok();
+                    if let Some(value) = result {
+                        self.stats_cache.insert(entry.path.clone(), value);
+                    }
                     result
                 });
             if let Some((bytes, count)) = stats {
