@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::iter::Peekable;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -228,12 +228,20 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
     fs::create_dir(path)
 }
 
-/// Benennt um, ohne ein bestehendes Ziel stillschweigend zu überschreiben.
+/// Benennt atomar um, ohne ein bestehendes Ziel zu überschreiben.
+///
+/// Linux' RENAME_NOREPLACE schließt das klassische TOCTOU-Fenster zwischen
+/// Existenzprüfung und Rename. Auch ein konkurrierender Prozess kann das Ziel
+/// dadurch nicht unbemerkt ersetzen.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    if exists(to) {
-        return Err(io::Error::from(ErrorKind::AlreadyExists));
-    }
-    fs::rename(from, to)
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        from,
+        rustix::fs::CWD,
+        to,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(io::Error::from)
 }
 
 /// Freier Zielpfad in `dir`: bei Namenskonflikt `name (copy)`, `name (copy 2)` …
@@ -267,12 +275,19 @@ pub fn unique_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
 }
 
 /// Kopiert Datei, Ordner (rekursiv) oder Symlink (als Symlink).
+///
+/// Ziele werden exklusiv angelegt. Bei einem Fehler werden neu angelegte
+/// Teilkopien nach Möglichkeit vollständig entfernt; vorhandene Ziele bleiben
+/// unangetastet.
 pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     let kind = meta.file_type();
+
     if kind.is_symlink() {
-        symlink(fs::read_link(src)?, dest)
-    } else if kind.is_dir() {
+        return symlink(fs::read_link(src)?, dest);
+    }
+
+    if kind.is_dir() {
         if dest.starts_with(src) {
             return Err(io::Error::new(
                 ErrorKind::InvalidInput,
@@ -280,25 +295,68 @@ pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
             ));
         }
         fs::create_dir(dest)?;
-        for item in fs::read_dir(src)? {
-            let item = item?;
-            copy_path(&item.path(), &dest.join(item.file_name()))?;
+        let result = (|| {
+            for item in fs::read_dir(src)? {
+                let item = item?;
+                copy_path(&item.path(), &dest.join(item.file_name()))?;
+            }
+            // Erst nach allen Kindern setzen, damit auch schreibgeschützte
+            // Quellordner zuverlässig befüllt werden können.
+            fs::set_permissions(dest, meta.permissions())
+        })();
+        if result.is_err() {
+            cleanup_partial(dest);
         }
-        // Erst am Ende, damit auch schreibgeschützte Ordner befüllt werden können.
-        fs::set_permissions(dest, meta.permissions())
-    } else if kind.is_file() {
-        fs::copy(src, dest).map(drop)
-    } else {
-        Err(io::Error::new(
-            ErrorKind::Unsupported,
-            "Spezialdatei kann nicht kopiert werden",
-        ))
+        return result;
     }
+
+    if kind.is_file() {
+        let mut input = File::open(src)?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)?;
+        let result = (|| {
+            io::copy(&mut input, &mut output)?;
+            output.flush()?;
+            fs::set_permissions(dest, meta.permissions())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(dest);
+        }
+        return result;
+    }
+
+    Err(io::Error::new(
+        ErrorKind::Unsupported,
+        "Spezialdatei kann nicht kopiert werden",
+    ))
 }
 
-/// Verschiebt; über Dateisystemgrenzen hinweg durch Kopieren und Löschen.
+/// Entfernt eine unvollständige Kopie. Schreibrechte werden nur für den
+/// Aufräumvorgang ergänzt; Symlink-Ziele werden niemals verfolgt.
+fn cleanup_partial(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        let _ = fs::remove_file(path);
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            cleanup_partial(&entry.path());
+        }
+    }
+    let mut permissions = meta.permissions();
+    permissions.set_mode(permissions.mode() | 0o700);
+    let _ = fs::set_permissions(path, permissions);
+    let _ = fs::remove_dir(path);
+}
+
+/// Verschiebt; über Dateisystemgrenzen hinweg durch sicheres Kopieren und Löschen.
 pub fn move_path(src: &Path, dest: &Path) -> io::Result<()> {
-    match fs::rename(src, dest) {
+    match rename(src, dest) {
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {
             copy_path(src, dest)?;
             remove_path(src)
