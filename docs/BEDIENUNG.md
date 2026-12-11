@@ -20,7 +20,7 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 | `↑` / `k`, `↓` / `j` | Auswahl bewegen |
 | `←` / `h` / `Backspace` | Eine Ebene nach oben |
 | `→` / `l` | Ordner betreten oder Datei mit Standardanwendung öffnen |
-| `Enter` | Textdatei in `nano` bearbeiten; andere Dateien mit Standardanwendung öffnen |
+| `Enter` | Ordner/Archiv öffnen oder Textdatei in `nano` bearbeiten |
 | `Ctrl-T` | Neuen Tab mit aktuellem Ordner öffnen |
 | `Tab` | Zum nächsten Tab wechseln |
 | `Ctrl-W` | Aktuellen Tab schließen (mindestens ein Tab bleibt) |
@@ -32,6 +32,7 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 | `Ctrl-U`, `Ctrl-D` | Eine halbe Seite bewegen |
 | `~` | Zum Home-Verzeichnis |
 | `R` / `F5` | Aktuellen Ordner neu einlesen |
+| `!` | Admin-Sitzung aktivieren (sudo-Ticket) |
 | `e` | Ausgewähltes Archiv entpacken |
 | `z` | Neues Archiv aus der Auswahl erstellen |
 | `q` / `Ctrl-C` | Lumen beenden |
@@ -79,17 +80,17 @@ Beide Varianten verlangen eine Bestätigung mit \`y\` oder \`j\`. Eine andere Ta
 
 Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vorschauen sind auf 300 Einträge begrenzt. Dateien mit Nullbytes gelten als binär. Spezialdateien wie FIFOs und Geräte werden nicht als Text gelesen, damit die Oberfläche nicht blockiert.
 
-`Enter` auf einer erkannten Textdatei startet `nano` im normalen Terminalbildschirm. Nach dem Beenden kehrt Lumen zurück und aktualisiert die Dateiliste. Andere Dateien werden mit `xdg-open` geöffnet. Für Textdateien, die der aktuelle Benutzer nicht schreibend öffnen kann, startet Lumen `sudo -v` und danach `sudo nano`. Das Passwort wird weder von Lumen gespeichert noch an einen Hintergrunddienst übergeben; das zeitlich begrenzte sudo-Ticket verwaltet das Betriebssystem. `nano` ist dafür erforderlich.
+`Enter` auf einer erkannten Textdatei startet `nano` im normalen Terminalbildschirm. Nach dem Beenden kehrt Lumen zurück und aktualisiert die Dateiliste. Andere Dateien werden mit `xdg-open` geöffnet. Für Textdateien, die der aktuelle Benutzer nicht schreibend öffnen kann, startet Lumen `sudo -v` und danach `sudo nano`. Zusätzlich aktiviert `!` eine sitzungsweite Admin-Freigabe. Geschützte Verzeichnisse können dann aufgelistet und Dateioperationen wie Erstellen, Kopieren, Verschieben, Umbenennen, endgültiges Löschen sowie Archivoperationen über einen internen privilegierten Helfer ausgeführt werden. Der Helfer wird mit `sudo -n` gestartet; Pfade werden als Argumente ohne Shell übergeben. Das sudo-Ticket wird während der Sitzung erneuert und beim Programmende nicht weiter verwendet. Passwörter werden weder gespeichert noch an einen Hintergrunddienst übergeben. Geschützte Dateien können außerdem in der Vorschau gelesen werden. Das Verschieben in den Papierkorb bleibt an die Benutzerrechte von `gio` gebunden; für geschützte Dateien ist `D` zum endgültigen Löschen vorgesehen.
 
 ## Archive
 
-Wählst du ein unterstütztes Archiv aus, zeigt die rechte Vorschau dessen Einträge an, ohne Dateien zu extrahieren. Unterstützt werden TAR, TAR.GZ/TGZ, TAR.XZ/TXZ, TAR.BZ2/TBZ/TBZ2, TAR.ZST/TZST und ZIP. Dafür werden die Systemprogramme `tar`, `unzip` und zum Erstellen von ZIP-Dateien `zip` verwendet.
+Mit `Enter` öffnest du ein unterstütztes Archiv als schreibgeschützte Verzeichnisstruktur. Lumen entpackt es dafür in ein privates temporäres Verzeichnis; du kannst wie in einem normalen Ordner in Unterverzeichnisse wechseln, filtern, sortieren, suchen und Dateien ansehen. Die Statuszeile zeigt den Archivpfad und den virtuellen Unterpfad. Die Inhalte bleiben schreibgeschützt: Erstellen, Umbenennen, Löschen, Ausschneiden und Einfügen in das Archiv sind deaktiviert. Mit `y` kannst du ausgewählte Dateien oder Ordner kopieren und außerhalb des Archivs mit `p` einfügen. Unterstützt werden TAR, TAR.GZ/TGZ, TAR.XZ/TXZ, TAR.BZ2/TBZ/TBZ2, TAR.ZST/TZST und ZIP. Dafür werden die Systemprogramme `tar`, `unzip` und zum Erstellen von ZIP-Dateien `zip` verwendet. Vor dem Entpacken werden absolute Pfade, Pfad-Traversal, doppelte Einträge, Links und Spezialdateien abgewiesen. Die extrahierte Gesamtgröße ist auf 2 GiB und die Eintragszahl auf 100.000 begrenzt; gleichzeitig bleiben höchstens vier Archiv-Mounts geöffnet.
 
 - `e` entpackt das ausgewählte Archiv in den aktuellen Ordner. Bereits vorhandene Dateien werden nicht überschrieben.
 - `z` erstellt aus den markierten Einträgen (oder dem aktuellen Eintrag, wenn nichts markiert ist) ein neues Archiv. Der vorgeschlagene Name ist `archive.tar.gz`; die Endung bestimmt das Format. Unterstützt werden `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.zst`, `.tzst` und `.zip`.
 - `A` fügt markierte Einträge zu genau einem ebenfalls markierten Archiv hinzu. Das Hinzufügen ist für `.zip` und unkomprimierte `.tar` möglich; doppelte Archivpfade werden abgelehnt. Komprimierte TAR-Archive müssen neu erstellt werden.
 
-Die Archivvorschau listet Einträge auf; ein virtuelles Navigieren innerhalb einzelner Archiv-Unterordner ist derzeit nicht enthalten.
+Die Taste `e` bleibt eine separate Aktion zum Entpacken des gesamten Archivs in den aktuellen echten Ordner. Bereits vorhandene Ziele werden nicht überschrieben.
 
 ## Zwischenablage und Abbruch
 
