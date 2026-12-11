@@ -1310,10 +1310,7 @@ mod tests {
     fn privileged_helper_dispatches_filesystem_operations() -> io::Result<()> {
         let tmp = TempDir::new()?;
         let path = tmp.path().join("helper-created.txt");
-        super::privileged_helper(&[
-            OsString::from("create-file"),
-            path.clone().into_os_string(),
-        ])?;
+        super::privileged_helper(&[OsString::from("create-file"), path.clone().into_os_string()])?;
         assert!(path.is_file());
         let renamed = tmp.path().join("helper-renamed.txt");
         super::privileged_helper(&[
@@ -1322,10 +1319,7 @@ mod tests {
             renamed.clone().into_os_string(),
         ])?;
         assert!(renamed.is_file());
-        super::privileged_helper(&[
-            OsString::from("remove"),
-            renamed.clone().into_os_string(),
-        ])?;
+        super::privileged_helper(&[OsString::from("remove"), renamed.clone().into_os_string()])?;
         assert!(!renamed.exists());
         Ok(())
     }
