@@ -229,7 +229,7 @@ pub fn count_label(count: usize) -> String {
 impl App {
     pub fn new(start: &Path) -> io::Result<Self> {
         let cwd = start.canonicalize()?;
-        let all = fs_ops::read_dir(&cwd, false)?;
+        let all = fs_ops::read_dir_with_stats(&cwd, false)?;
         let mut app = Self {
             cwd: cwd.clone(),
             all,
@@ -437,7 +437,7 @@ impl App {
     // ---- Ordner wechseln und laden ----------------------------------------
 
     fn change_dir(&mut self, path: PathBuf, select: Option<String>) {
-        match fs_ops::read_dir(&path, self.show_hidden) {
+        match fs_ops::read_dir_with_stats(&path, self.show_hidden) {
             Ok(entries) => {
                 self.cwd = path;
                 self.content_search = None;
@@ -466,7 +466,7 @@ impl App {
             return;
         }
         let keep = select.or_else(|| self.current_name());
-        match fs_ops::read_dir(&self.cwd, self.show_hidden) {
+        match fs_ops::read_dir_with_stats(&self.cwd, self.show_hidden) {
             Ok(entries) => {
                 self.all = entries;
                 self.parent = self.read_parent();
@@ -998,6 +998,22 @@ mod tests {
         app.sort_mode = SortMode::Modified;
         app.rebuild_view(None);
         assert_eq!(app.len(), 3);
+        Ok(())
+    }
+
+
+    #[test]
+    fn size_sort_uses_recursive_directory_sizes() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        fs::create_dir(tmp.path().join("small"))?;
+        fs::create_dir(tmp.path().join("large"))?;
+        fs::write(tmp.path().join("small/tiny.txt"), "x")?;
+        fs::write(tmp.path().join("large/big.txt"), "0123456789")?;
+        let mut app = App::new(tmp.path())?;
+        app.sort_mode = SortMode::Size;
+        app.rebuild_view(None);
+        assert_eq!(names(&app), ["large", "small"]);
+        assert_eq!(app.entry_at(0).map(|entry| entry.size), Some(10));
         Ok(())
     }
 
