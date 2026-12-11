@@ -406,14 +406,21 @@ impl App {
         if !self.stats_enabled {
             return;
         }
-        for entry in entries.iter_mut().filter(|entry| entry.is_dir && !entry.is_symlink) {
-            let stats = self.stats_cache.get(&entry.path).copied().or_else(|| {
+        for entry in entries
+            .iter_mut()
+            .filter(|entry| entry.is_dir && !entry.is_symlink)
+        {
+            let stats = self
+                .stats_cache
+                .get(&entry.path)
+                .copied()
+                .or_else(|| {
                 let result = fs_ops::directory_stats(&entry.path).ok();
                 if let Some(value) = result {
                     self.stats_cache.insert(entry.path.clone(), value);
                 }
-                result
-            });
+                    result
+                });
             if let Some((bytes, count)) = stats {
                 entry.size = bytes;
                 entry.directory_items = Some(count);
@@ -604,7 +611,10 @@ impl App {
             }
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
                 self.pending_navigation = Some(path.clone());
-                self.fail(format!("{}: Zugriff verweigert – sudo-Passwort erforderlich", file_label(&path)));
+                self.fail(format!(
+                    "{}: Zugriff verweigert – sudo-Passwort erforderlich",
+                    file_label(&path)
+                ));
             }
             Err(error) => self.fail(format!(
                 "{}: {}",
