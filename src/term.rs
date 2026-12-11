@@ -194,6 +194,14 @@ impl Terminal {
     }
 
     pub fn run_nano(&mut self, path: &Path, elevated: bool) -> io::Result<()> {
+        self.run_nano_mode(path, elevated, false)
+    }
+
+    pub fn run_nano_view(&mut self, path: &Path) -> io::Result<()> {
+        self.run_nano_mode(path, false, true)
+    }
+
+    fn run_nano_mode(&mut self, path: &Path, elevated: bool, view_only: bool) -> io::Result<()> {
         terminal::disable_raw_mode()?;
         if let Err(error) = execute!(
             self.stdout,
@@ -217,6 +225,8 @@ impl Terminal {
                     .arg(path)
                     .status()
             })
+        } else if view_only {
+            Command::new("nano").arg("-v").arg(path).status()
         } else {
             Command::new("nano").arg(path).status()
         };
