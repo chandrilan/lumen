@@ -25,6 +25,8 @@ pub struct Entry {
     pub is_broken: bool,
     pub is_executable: bool,
     pub size: u64,
+    /// Rekursive Anzahl der enthaltenen Einträge bei echten Verzeichnissen.
+    pub directory_items: Option<usize>,
     pub modified: Option<SystemTime>,
     pub mode: u32,
 }
@@ -49,6 +51,7 @@ impl Entry {
             is_broken,
             is_executable: meta.is_file() && mode & 0o111 != 0,
             size: meta.len(),
+            directory_items: None,
             modified: meta.modified().ok(),
             mode,
             path,
@@ -160,12 +163,53 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
         if !show_hidden && name.starts_with('.') {
             continue;
         }
-        if let Some(entry) = Entry::from_path(item.path(), name) {
+        if let Some(mut entry) = Entry::from_path(item.path(), name) {
+            if entry.is_dir && !entry.is_symlink {
+                if let Ok((bytes, count)) = directory_stats(&entry.path) {
+                    entry.size = bytes;
+                    entry.directory_items = Some(count);
+                }
+            }
             entries.push(entry);
         }
     }
     entries.sort_by(compare_entries);
     Ok(entries)
+}
+
+
+/// Ermittelt die rekursive Nutzdatenmenge und Elementanzahl eines Verzeichnisses.
+///
+/// Es werden alle Einträge einschließlich versteckter Dateien gezählt. Symlinks
+/// zählen als ein Eintrag, ihre Ziele werden jedoch niemals verfolgt. Nicht
+/// lesbare Unterverzeichnisse führen zu einer Teilstatistik statt zum Abbruch.
+pub fn directory_stats(root: &Path) -> io::Result<(u64, usize)> {
+    let mut pending = vec![root.to_path_buf()];
+    let (mut bytes, mut count) = (0u64, 0usize);
+    while let Some(directory) = pending.pop() {
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if directory != root && error.kind() == ErrorKind::PermissionDenied => continue,
+            Err(error) => return Err(error),
+        };
+        for item in entries {
+            let item = match item {
+                Ok(item) => item,
+                Err(_) => continue,
+            };
+            let metadata = match fs::symlink_metadata(item.path()) {
+                Ok(metadata) => metadata,
+                Err(_) => continue,
+            };
+            count = count.saturating_add(1);
+            if metadata.is_dir() {
+                pending.push(item.path());
+            } else if metadata.is_file() {
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+    }
+    Ok((bytes, count))
 }
 
 fn compare_entries(a: &Entry, b: &Entry) -> Ordering {
@@ -496,6 +540,29 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use std::time::Duration;
+
+
+    #[test]
+    fn directory_stats_count_nested_hidden_entries_without_following_symlinks() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let root = tmp.path().join("root");
+        let nested = root.join("nested");
+        fs::create_dir_all(&nested)?;
+        fs::write(nested.join("visible.txt"), "12345")?;
+        fs::write(root.join(".hidden"), "xx")?;
+        let outside = tmp.path().join("outside");
+        fs::create_dir(&outside)?;
+        fs::write(outside.join("not-counted"), "a much larger file")?;
+        symlink(&outside, root.join("linked"))?;
+
+        assert_eq!(directory_stats(&root)?, (7, 4));
+        let entries = read_dir(tmp.path(), false)?;
+        let folder = entries.iter().find(|entry| entry.name == "root")
+            .ok_or_else(|| io::Error::other("root fehlt"))?;
+        assert_eq!(folder.size, 7);
+        assert_eq!(folder.directory_items, Some(4));
+        Ok(())
+    }
 
     #[test]
     fn natural_order_compares_numbers_by_value() {
