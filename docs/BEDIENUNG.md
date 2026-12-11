@@ -17,15 +17,22 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 
 | Taste | Ergebnis |
 | --- | --- |
-| \`↑\` / \`k\`, \`↓\` / \`j\` | Auswahl bewegen |
-| \`←\` / \`h\` / \`Backspace\` | Eine Ebene nach oben |
-| \`→\` / \`l\` / \`Enter\` | Ordner betreten oder Datei mit Standardanwendung öffnen |
-| \`g\` / \`Home\`, \`G\` / \`End\` | Zum ersten / letzten Eintrag |
-| \`PgUp\`, \`PgDn\` | Eine Seite bewegen |
-| \`Ctrl-U\`, \`Ctrl-D\` | Eine halbe Seite bewegen |
-| \`~\` | Zum Home-Verzeichnis |
-| \`R\` / \`F5\` | Aktuellen Ordner neu einlesen |
-| \`q\` / \`Ctrl-C\` | Lumen beenden |
+| `↑` / `k`, `↓` / `j` | Auswahl bewegen |
+| `←` / `h` / `Backspace` | Eine Ebene nach oben |
+| `→` / `l` | Ordner betreten oder Datei mit Standardanwendung öffnen |
+| `Enter` | Textdatei in `nano` bearbeiten; andere Dateien mit Standardanwendung öffnen |
+| `Ctrl-T` | Neuen Tab mit aktuellem Ordner öffnen |
+| `Tab` | Zum nächsten Tab wechseln |
+| `Ctrl-W` | Aktuellen Tab schließen (mindestens ein Tab bleibt) |
+| `Ctrl-F` | Rekursive Inhaltssuche mit `ripgrep` starten |
+| `f` / `F` | Aktuelles Verzeichnis als Favorit speichern/entfernen; nächsten Favoriten öffnen |
+| `s` | Sortierung Name → Größe → Änderungszeit wechseln |
+| `g` / `Home`, `G` / `End` | Zum ersten / letzten Eintrag |
+| `PgUp`, `PgDn` | Eine Seite bewegen |
+| `Ctrl-U`, `Ctrl-D` | Eine halbe Seite bewegen |
+| `~` | Zum Home-Verzeichnis |
+| `R` / `F5` | Aktuellen Ordner neu einlesen |
+| `q` / `Ctrl-C` | Lumen beenden |
 
 Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgehen wird der zuvor verlassene Ordner wieder ausgewählt, soweit er noch vorhanden ist.
 
@@ -70,7 +77,7 @@ Beide Varianten verlangen eine Bestätigung mit \`y\` oder \`j\`. Eine andere Ta
 
 Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vorschauen sind auf 300 Einträge begrenzt. Dateien mit Nullbytes gelten als binär. Spezialdateien wie FIFOs und Geräte werden nicht als Text gelesen, damit die Oberfläche nicht blockiert.
 
-\`Enter\` auf einer regulären Datei startet \`xdg-open\`. Lumen bettet keine interaktiven Terminaleditoren ein. Falls du beispielsweise einen Editor im Terminal nutzen möchtest, starte ihn in einem separaten Terminal oder öffne die Datei mit einer passenden Desktop-Anwendung.
+`Enter` auf einer erkannten Textdatei startet `nano` im normalen Terminalbildschirm. Nach dem Beenden kehrt Lumen zurück und aktualisiert die Dateiliste. Andere Dateien werden mit `xdg-open` geöffnet. Für Textdateien, die der aktuelle Benutzer nicht schreibend öffnen kann, startet Lumen `sudo -v` und danach `sudo nano`. Das Passwort wird weder von Lumen gespeichert noch an einen Hintergrunddienst übergeben; das zeitlich begrenzte sudo-Ticket verwaltet das Betriebssystem. `nano` ist dafür erforderlich.
 
 ## Zwischenablage und Abbruch
 
