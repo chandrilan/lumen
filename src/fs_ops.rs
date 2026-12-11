@@ -339,12 +339,6 @@ pub fn search_content(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
             }
         }
     }
-    if inaccessible_subdirectory && admin_session_active() {
-        return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            "Unterverzeichnis benötigt erhöhte Leserechte",
-        ));
-    }
     entries.sort_by(compare_entries);
     Ok(entries)
 }
@@ -863,6 +857,12 @@ fn read_dir_impl(
             }
             entries.push(entry);
         }
+    }
+    if inaccessible_subdirectory && admin_session_active() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "Unterverzeichnis benötigt erhöhte Leserechte",
+        ));
     }
     entries.sort_by(compare_entries);
     Ok(entries)
