@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="f-logging2030/lumen"
+REPO="chandrilan/lumen"
 ASSET="lumen-x86_64-unknown-linux-gnu.tar.gz"
 CHECKSUMS="checksums.txt"
 PREFIX="${PREFIX:-${HOME:?HOME must be set}/.local}"

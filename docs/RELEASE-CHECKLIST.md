@@ -51,4 +51,4 @@ Kein Release veröffentlichen, wenn eine automatisierte Prüfung fehlschlägt, D
 4. Der Workflow prüft Version, Lizenz, Formatierung, Clippy, Tests, Rust 1.87 und den Release-Build.
 5. Erst nach allen Gates erzeugt er den annotierten Tag \`v1.0.0\`, baut das Archiv, prüft SHA-256 und veröffentlicht das GitHub-Release.
 
-Workflow: https://github.com/f-logging2030/lumen/actions/workflows/release.yml
+Workflow: https://github.com/chandrilan/lumen/actions/workflows/release.yml

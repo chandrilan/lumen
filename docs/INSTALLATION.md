@@ -17,7 +17,7 @@ Lumen unterstützt Linux und benötigt ein interaktives Terminal mit ANSI-Steuer
 Das Installationsskript lädt das aktuelle Linux-x86_64-Archiv von GitHub Releases und prüft die veröffentlichte SHA-256-Datei vor der Installation.
 
 \`\`\`sh
-curl -fsSL https://raw.githubusercontent.com/f-logging2030/lumen/main/install.sh -o install-lumen.sh
+curl -fsSL https://raw.githubusercontent.com/chandrilan/lumen/main/install.sh -o install-lumen.sh
 less install-lumen.sh
 sh install-lumen.sh
 \`\`\`
@@ -33,7 +33,7 @@ Prüfe bei einer Installation mit \`sudo\`, dass \`PREFIX\` tatsächlich auf ein
 ## Selbst kompilieren
 
 \`\`\`sh
-git clone https://github.com/f-logging2030/lumen.git
+git clone https://github.com/chandrilan/lumen.git
 cd lumen
 cargo build --release --locked
 ./target/release/lumen --version

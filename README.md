@@ -44,7 +44,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 ### Aus dem Quellcode
 
 ```sh
-git clone https://github.com/f-logging2030/lumen.git
+git clone https://github.com/chandrilan/lumen.git
 cd lumen
 cargo build --release --locked
 ./target/release/lumen
@@ -67,7 +67,7 @@ cargo install --locked --path .
 Für veröffentlichte Linux-x86_64-Releases steht ein Installationsskript bereit:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/f-logging2030/lumen/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/chandrilan/lumen/main/install.sh | sh
 ```
 
 Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und installiert das Binary nach `~/.local/bin`. Stelle sicher, dass dieses Verzeichnis in `PATH` liegt. Alternativ kann das Skript mit `PREFIX=/usr/local` und entsprechenden Schreibrechten ausgeführt werden.
