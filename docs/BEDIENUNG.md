@@ -87,6 +87,7 @@ Wählst du ein unterstütztes Archiv aus, zeigt die rechte Vorschau dessen Eintr
 
 - `e` entpackt das ausgewählte Archiv in den aktuellen Ordner. Bereits vorhandene Dateien werden nicht überschrieben.
 - `z` erstellt aus den markierten Einträgen (oder dem aktuellen Eintrag, wenn nichts markiert ist) ein neues Archiv. Der vorgeschlagene Name ist `archive.tar.gz`; die Endung bestimmt das Format. Unterstützt werden `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.zst`, `.tzst` und `.zip`.
+- `A` fügt markierte Einträge zu genau einem ebenfalls markierten Archiv hinzu. Das Hinzufügen ist für `.zip` und unkomprimierte `.tar` möglich; doppelte Archivpfade werden abgelehnt. Komprimierte TAR-Archive müssen neu erstellt werden.
 
 Die Archivvorschau listet Einträge auf; ein virtuelles Navigieren innerhalb einzelner Archiv-Unterordner ist derzeit nicht enthalten.
 
