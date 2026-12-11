@@ -171,6 +171,9 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
                 .and_then(|value| value.parse::<u64>().ok())
                 .unwrap_or(65_536);
             let metadata = fs::metadata(file_path)?;
+            if !metadata.is_file() {
+                return Err(io::Error::new(ErrorKind::InvalidInput, "keine reguläre Datei"));
+            }
             let file = File::open(file_path)?;
             let mut bytes = Vec::new();
             file.take(limit).read_to_end(&mut bytes)?;
@@ -1007,6 +1010,9 @@ pub fn validate_name(name: &str) -> Result<(), String> {
 pub fn read_file_prefix(path: &Path, max_bytes: u64) -> io::Result<(u64, Vec<u8>)> {
     let read_local = || -> io::Result<(u64, Vec<u8>)> {
         let metadata = fs::metadata(path)?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "keine reguläre Datei"));
+        }
         let file = File::open(path)?;
         let mut bytes = Vec::new();
         file.take(max_bytes).read_to_end(&mut bytes)?;
