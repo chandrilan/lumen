@@ -1770,7 +1770,10 @@ mod tests {
             .next()
             .ok_or_else(|| io::Error::other("Papierkorb-Datei fehlt"))??;
         assert_eq!(fs::read_to_string(trashed.path())?, "trash payload");
-        let info_file = info.join(format!("{}.trashinfo", trashed.file_name().to_string_lossy()));
+        let info_file = info.join(format!(
+            "{}.trashinfo",
+            trashed.file_name().to_string_lossy()
+        ));
         let contents = fs::read_to_string(info_file)?;
         assert!(contents.contains("[Trash Info]"));
         assert!(contents.contains("Path="));
