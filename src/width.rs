@@ -1,5 +1,6 @@
 //! Unicode-Zellbreiten auf Basis der gepflegten Unicode-Tabellen von unicode-width.
 
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Breite eines Zeichens in Terminalzellen (0, 1 oder 2).
@@ -28,12 +29,12 @@ pub fn truncate(s: &str, max: usize) -> String {
     }
     let mut out = String::new();
     let mut used = 0;
-    for c in s.chars() {
-        let width = char_width(c);
+    for grapheme in s.graphemes(true) {
+        let width = UnicodeWidthStr::width(grapheme);
         if used + width > max - 1 {
             break;
         }
-        out.push(c);
+        out.push_str(grapheme);
         used += width;
     }
     out.push('…');
@@ -50,31 +51,31 @@ pub fn truncate_start(s: &str, max: usize) -> String {
     }
     let mut kept = Vec::new();
     let mut used = 0;
-    for c in s.chars().rev() {
-        let width = char_width(c);
+    for grapheme in s.graphemes(true).rev() {
+        let width = UnicodeWidthStr::width(grapheme);
         if used + width > max - 1 {
             break;
         }
-        kept.push(c);
+        kept.push(grapheme);
         used += width;
     }
-    kept.push('…');
-    kept.iter().rev().collect()
+    kept.push("…");
+    kept.iter().rev().copied().collect()
 }
 
 /// Längstes Ende von `s`, das in `max` Zellen passt (ohne Auslassungszeichen).
 pub fn tail(s: &str, max: usize) -> String {
     let mut kept = Vec::new();
     let mut used = 0;
-    for c in s.chars().rev() {
-        let width = char_width(c);
+    for grapheme in s.graphemes(true).rev() {
+        let width = UnicodeWidthStr::width(grapheme);
         if used + width > max {
             break;
         }
-        kept.push(c);
+        kept.push(grapheme);
         used += width;
     }
-    kept.iter().rev().collect()
+    kept.iter().rev().copied().collect()
 }
 
 #[cfg(test)]
