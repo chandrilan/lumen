@@ -4,7 +4,7 @@ Lumen ist auf direkte Bedienung ausgelegt: Die Dateiliste ist der Mittelpunkt, d
 
 ## Oberfläche
 
-- **Kopfzeile:** aktueller Pfad und aktiver Filter.
+- **Kopfzeile:** aktueller Pfad, aktiver Tab und Such-/Filterstatus.
 - **Linker Bereich (breite Terminals):** Einordnung des aktuellen Ordners im übergeordneten Verzeichnis.
 - **Mitte:** Einträge des aktuellen Ordners. Ordner stehen zuerst; danach folgt natürliche Sortierung.
 - **Rechter Bereich:** Vorschau des markierten Eintrags.
