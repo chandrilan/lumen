@@ -116,34 +116,41 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
                                 }
                                 Err(error) => app.privilege_error(&error),
                             }
+                            screen.invalidate();
                         }
                     }
                     Action::Edit(path) => {
                         if let Err(error) = term.run_nano(&path, false) {
-                            eprintln!("lumen: {error}");
+                            app.privilege_error(&error);
                         }
+                        screen.invalidate();
                         app.refresh_after_external();
                     }
                     Action::View(path) => {
                         if let Err(error) = term.run_nano_view(&path) {
-                            eprintln!("lumen: {error}");
+                            app.privilege_error(&error);
                         }
+                        screen.invalidate();
                         app.refresh_after_external();
                     }
                     Action::EditAsRoot(path) => {
                         match term.run_nano(&path, true) {
                             Ok(()) => fs_ops::set_admin_session(true),
-                            Err(error) => eprintln!("lumen: {error}"),
+                            Err(error) => app.privilege_error(&error),
                         }
+                        screen.invalidate();
                         app.refresh_after_external();
                     }
-                    Action::Authenticate => match term.authenticate_sudo() {
-                        Ok(()) => {
-                            fs_ops::set_admin_session(true);
-                            app.privilege_result(true);
+                    Action::Authenticate => {
+                        match term.authenticate_sudo() {
+                            Ok(()) => {
+                                fs_ops::set_admin_session(true);
+                                app.privilege_result(true);
+                            }
+                            Err(error) => app.privilege_error(&error),
                         }
-                        Err(error) => app.privilege_error(&error),
-                    },
+                        screen.invalidate();
+                    }
                 }
             }
         }
