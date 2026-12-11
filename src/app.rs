@@ -792,7 +792,6 @@ impl App {
         }
     }
 
-
     fn extract_current_archive(&mut self) {
         let Some(path) = self.current().map(|entry| entry.path.clone()) else {
             return;
@@ -813,7 +812,6 @@ impl App {
         }
     }
 
-
     fn add_selected_to_archive(&mut self) {
         let targets = self.targets();
         let archives: Vec<PathBuf> = targets
@@ -825,6 +823,9 @@ impl App {
             return self.fail("Markiere genau ein Archiv und die hinzuzufügenden Einträge");
         }
         let archive = archives[0].clone();
+        if archive.parent() != Some(self.cwd.as_path()) {
+            return self.fail("Das Archiv muss im aktuellen Ordner liegen");
+        }
         let sources: Vec<PathBuf> = targets
             .into_iter()
             .filter(|path| path != &archive && path.parent() == Some(self.cwd.as_path()))
@@ -836,7 +837,10 @@ impl App {
             Ok(()) => {
                 self.marks.clear();
                 self.reload(Some(file_label(&archive)));
-                self.info(format!("Einträge zum Archiv hinzugefügt: {}", file_label(&archive)));
+                self.info(format!(
+                    "Einträge zum Archiv hinzugefügt: {}",
+                    file_label(&archive)
+                ));
             }
             Err(error) => self.fail(format!(
                 "{}: {}",
