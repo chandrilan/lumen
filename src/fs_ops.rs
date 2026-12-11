@@ -488,7 +488,11 @@ fn validate_archive_member(member: &Path) -> io::Result<()> {
 /// Entpacken nachfolgende Einträge aus dem Zielverzeichnis heraus umleiten.
 fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
     let output = match kind {
-        ArchiveKind::Tar => Command::new("tar").arg("-tvf").arg(path).output(),
+        ArchiveKind::Tar => Command::new("tar")
+            .arg("--numeric-owner")
+            .arg("-tvf")
+            .arg(path)
+            .output(),
         ArchiveKind::Zip => Command::new("zipinfo").arg("-l").arg(path).output(),
     }?;
     if !output.status.success() {
