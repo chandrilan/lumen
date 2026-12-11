@@ -627,7 +627,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 27] = [
+    const LINES: [(&str, &str); 28] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
         (
@@ -654,6 +654,7 @@ fn draw_help(buf: &mut Buffer) {
         ("n  N", "Neue Datei · Neuer Ordner"),
         ("Esc", "Filter · Markierung aufheben"),
         ("?  F1", "Diese Hilfe"),
+        ("! ", "Admin-Sitzung aktivieren (sudo)"),
         ("q  Ctrl-C", "Beenden"),
         ("Archive", ""),
         ("Enter", "Archiv virtuell öffnen (schreibgeschützt)"),
