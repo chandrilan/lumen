@@ -158,7 +158,6 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     read_dir_impl(path, show_hidden, false)
 }
 
-
 /// Unterstützte Archivfamilien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveKind {
@@ -172,8 +171,8 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
     if name.ends_with(".zip") {
         Some(ArchiveKind::Zip)
     } else if [
-        ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz",
-        ".tbz2", ".tar.zst", ".tzst",
+        ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz", ".tbz2", ".tar.zst",
+        ".tzst",
     ]
     .iter()
     .any(|suffix| name.ends_with(suffix))
@@ -267,10 +266,17 @@ pub fn create_archive(
     sources: &[PathBuf],
 ) -> io::Result<()> {
     if sources.is_empty() {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "keine Dateien ausgewählt"));
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "keine Dateien ausgewählt",
+        ));
     }
-    let kind = archive_kind(destination)
-        .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Endung .tar, .tar.gz, .tar.xz, .tar.bz2, .tar.zst oder .zip verwenden"))?;
+    let kind = archive_kind(destination).ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::Unsupported,
+            "Endung .tar, .tar.gz, .tar.xz, .tar.bz2, .tar.zst oder .zip verwenden",
+        )
+    })?;
     let names: Vec<&OsStr> = sources
         .iter()
         .map(|source| {
@@ -280,9 +286,9 @@ pub fn create_archive(
                     "Archivquellen müssen im aktuellen Ordner liegen",
                 ));
             }
-            source.file_name().ok_or_else(|| {
-                io::Error::new(ErrorKind::InvalidInput, "ungültiger Archiv-Eintrag")
-            })
+            source
+                .file_name()
+                .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ungültiger Archiv-Eintrag"))
         })
         .collect::<io::Result<Vec<_>>>()?;
     let parent = destination
@@ -346,6 +352,108 @@ pub fn create_archive(
         ));
     }
     rename(&staged_archive, destination)
+}
+
+
+/// Fügt Einträge zu einem bestehenden ZIP- oder unkomprimierten TAR-Archiv hinzu.
+///
+/// Vorhandene Archivpfade werden nicht überschrieben. Änderungen werden in einer
+/// temporären Kopie vorbereitet und erst nach erfolgreichem Abschluss atomar ersetzt.
+pub fn add_to_archive(
+    archive: &Path,
+    source_dir: &Path,
+    sources: &[PathBuf],
+) -> io::Result<()> {
+    if sources.is_empty() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "keine Dateien zum Hinzufügen ausgewählt",
+        ));
+    }
+    let kind = archive_kind(archive)
+        .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
+    if kind == ArchiveKind::Tar
+        && !archive
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(".tar")
+    {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "Hinzufügen ist bei TAR nur für unkomprimierte .tar-Archive möglich",
+        ));
+    }
+    let metadata = fs::symlink_metadata(archive)?;
+    if !metadata.file_type().is_file() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "Archiv muss eine reguläre Datei sein",
+        ));
+    }
+    let names: Vec<&OsStr> = sources
+        .iter()
+        .map(|source| {
+            if source.parent() != Some(source_dir) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "Archivquellen müssen im aktuellen Ordner liegen",
+                ));
+            }
+            source
+                .file_name()
+                .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ungültiger Archiv-Eintrag"))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let existing = list_archive(archive)?;
+    for name in &names {
+        let name = name.to_string_lossy();
+        if existing.iter().any(|entry| {
+            let entry = entry.trim_end_matches('/');
+            entry == name || entry.starts_with(&format!("{name}/"))
+        }) {
+            return Err(io::Error::new(
+                ErrorKind::AlreadyExists,
+                format!("Archiv enthält bereits „{name}“"),
+            ));
+        }
+    }
+    let parent = archive
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stage = tempfile::NamedTempFile::new_in(parent)?;
+    fs::copy(archive, stage.path())?;
+    let mut command = match kind {
+        ArchiveKind::Zip => {
+            let mut command = Command::new("zip");
+            command.arg("-r").arg("-q").arg(stage.path()).arg("--");
+            command.current_dir(source_dir);
+            command
+        }
+        ArchiveKind::Tar => {
+            let mut command = Command::new("tar");
+            command
+                .arg("-rf")
+                .arg(stage.path())
+                .arg("-C")
+                .arg(source_dir)
+                .arg("--");
+            command
+        }
+    };
+    command.args(names);
+    let output = command.output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .next()
+                .unwrap_or("Einträge konnten nicht zum Archiv hinzugefügt werden"),
+        ));
+    }
+    fs::rename(stage.path(), archive)
 }
 
 /// Liest ein Verzeichnis und berechnet zusätzlich rekursive Statistiken echter Ordner.
@@ -764,7 +872,6 @@ mod tests {
         Ok(())
     }
 
-
     #[test]
     fn tar_archive_can_be_created_listed_and_extracted_without_overwriting() -> io::Result<()> {
         if Command::new("tar").arg("--version").output().is_err() {
@@ -788,6 +895,27 @@ mod tests {
         fs::write(&extracted, "keep existing data")?;
         assert!(extract_archive(&archive, &destination).is_err());
         assert_eq!(fs::read_to_string(extracted)?, "keep existing data");
+        Ok(())
+    }
+
+
+    #[test]
+    fn uncompressed_tar_archive_accepts_new_entries_without_duplicates() -> io::Result<()> {
+        if Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let first = tmp.path().join("first.txt");
+        let second = tmp.path().join("second.txt");
+        fs::write(&first, "one")?;
+        fs::write(&second, "two")?;
+        let archive = tmp.path().join("bundle.tar");
+        create_archive(&archive, tmp.path(), std::slice::from_ref(&first))?;
+        add_to_archive(&archive, tmp.path(), std::slice::from_ref(&second))?;
+        let entries = list_archive(&archive)?;
+        assert!(entries.iter().any(|entry| entry == "first.txt"));
+        assert!(entries.iter().any(|entry| entry == "second.txt"));
+        assert!(add_to_archive(&archive, tmp.path(), std::slice::from_ref(&first)).is_err());
         Ok(())
     }
 
