@@ -1,7 +1,6 @@
 //! Vorschau für die rechte Spalte: Ordnerinhalt oder Textanfang.
 
 use std::fs::{self, File};
-use std::io::Read;
 use std::path::Path;
 
 use crate::fs_ops::{self, Entry};
@@ -24,6 +23,24 @@ pub enum Preview {
 }
 
 impl Preview {
+    /// Lädt die Vorschau direkt aus den Metadaten eines Verzeichniseintrags.
+    /// So kann ein bereits privilegiert gelisteter Eintrag auch dann angezeigt
+    /// werden, wenn der unprivilegierte Prozess ihn nicht erneut statten kann.
+    pub fn load_entry(entry: &Entry, show_hidden: bool) -> Self {
+        if entry.is_broken {
+            return Self::Error("Symlinkziel fehlt".to_owned());
+        }
+        if entry.is_dir {
+            Self::load_dir(&entry.path, show_hidden)
+        } else if fs_ops::archive_kind(&entry.path).is_some() {
+            Self::load_archive(&entry.path)
+        } else if entry.size == 0 {
+            Self::Empty
+        } else {
+            Self::load_text(&entry.path, entry.size)
+        }
+    }
+
     /// Lädt die Vorschau für `path`. Nur reguläre Dateien werden geöffnet
     /// (ein Lesen von FIFOs oder Geräten würde blockieren).
     pub fn load(path: &Path, show_hidden: bool) -> Self {
@@ -68,15 +85,14 @@ impl Preview {
     }
 
     fn load_text(path: &Path, len: u64) -> Self {
-        let mut buf = Vec::new();
-        let read = File::open(path).and_then(|file| file.take(MAX_BYTES).read_to_end(&mut buf));
-        if let Err(error) = read {
-            return Self::Error(fs_ops::describe(&error));
-        }
+        let (actual_len, buf) = match fs_ops::read_file_prefix(path, MAX_BYTES) {
+            Ok(result) => result,
+            Err(error) => return Self::Error(fs_ops::describe(&error)),
+        };
         if buf.contains(&0) {
-            return Self::Binary { size: len };
+            return Self::Binary { size: actual_len.max(len) };
         }
-        let text = decode(&buf, len > MAX_BYTES);
+        let text = decode(&buf, actual_len > MAX_BYTES);
         let lines = text
             .lines()
             .take(MAX_LINES)
