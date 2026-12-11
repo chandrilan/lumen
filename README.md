@@ -92,6 +92,7 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `s` | Sortierung nach Name / Größe / Änderungszeit wechseln |
 | `e` | Ausgewähltes TAR-/ZIP-Archiv in den aktuellen Ordner entpacken (überschreibt nichts) |
 | `z` | Ausgewählte Einträge als neues TAR-/ZIP-Archiv erstellen |
+| `A` | Markierte Dateien zu genau einem markierten ZIP-/TAR-Archiv hinzufügen |
 | `:` | Absoluten oder relativen Pfad direkt öffnen |
 | `.` | Versteckte Dateien ein-/ausblenden |
 | `/` | Live-Filter starten |
