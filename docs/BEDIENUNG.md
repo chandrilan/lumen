@@ -32,6 +32,8 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 | `Ctrl-U`, `Ctrl-D` | Eine halbe Seite bewegen |
 | `~` | Zum Home-Verzeichnis |
 | `R` / `F5` | Aktuellen Ordner neu einlesen |
+| `e` | Ausgewähltes Archiv entpacken |
+| `z` | Neues Archiv aus der Auswahl erstellen |
 | `q` / `Ctrl-C` | Lumen beenden |
 
 Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgehen wird der zuvor verlassene Ordner wieder ausgewählt, soweit er noch vorhanden ist.
@@ -78,6 +80,15 @@ Beide Varianten verlangen eine Bestätigung mit \`y\` oder \`j\`. Eine andere Ta
 Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vorschauen sind auf 300 Einträge begrenzt. Dateien mit Nullbytes gelten als binär. Spezialdateien wie FIFOs und Geräte werden nicht als Text gelesen, damit die Oberfläche nicht blockiert.
 
 `Enter` auf einer erkannten Textdatei startet `nano` im normalen Terminalbildschirm. Nach dem Beenden kehrt Lumen zurück und aktualisiert die Dateiliste. Andere Dateien werden mit `xdg-open` geöffnet. Für Textdateien, die der aktuelle Benutzer nicht schreibend öffnen kann, startet Lumen `sudo -v` und danach `sudo nano`. Das Passwort wird weder von Lumen gespeichert noch an einen Hintergrunddienst übergeben; das zeitlich begrenzte sudo-Ticket verwaltet das Betriebssystem. `nano` ist dafür erforderlich.
+
+## Archive
+
+Wählst du ein unterstütztes Archiv aus, zeigt die rechte Vorschau dessen Einträge an, ohne Dateien zu extrahieren. Unterstützt werden TAR, TAR.GZ/TGZ, TAR.XZ/TXZ, TAR.BZ2/TBZ/TBZ2, TAR.ZST/TZST und ZIP. Dafür werden die Systemprogramme `tar`, `unzip` und zum Erstellen von ZIP-Dateien `zip` verwendet.
+
+- `e` entpackt das ausgewählte Archiv in den aktuellen Ordner. Bereits vorhandene Dateien werden nicht überschrieben.
+- `z` erstellt aus den markierten Einträgen (oder dem aktuellen Eintrag, wenn nichts markiert ist) ein neues Archiv. Der vorgeschlagene Name ist `archive.tar.gz`; die Endung bestimmt das Format. Unterstützt werden `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.zst`, `.tzst` und `.zip`.
+
+Die Archivvorschau listet Einträge auf; ein virtuelles Navigieren innerhalb einzelner Archiv-Unterordner ist derzeit nicht enthalten.
 
 ## Zwischenablage und Abbruch
 
