@@ -1413,7 +1413,12 @@ impl App {
             let mut failed = Vec::new();
             for (index, path) in paths.iter().enumerate() {
                 if worker_cancel.load(Ordering::Acquire) {
-                    failed.extend(paths[index..].iter().cloned().map(|path| (path, "Abgebrochen".to_owned())));
+                    failed.extend(
+                        paths[index..]
+                            .iter()
+                            .cloned()
+                            .map(|path| (path, "Abgebrochen".to_owned())),
+                    );
                     break;
                 }
                 let result = if permanent {
@@ -1443,7 +1448,10 @@ impl App {
             });
         });
         self.background = Some(BackgroundTask {
-            receiver, cancel, done: 0, total,
+            receiver,
+            cancel,
+            done: 0,
+            total,
             label: if permanent {
                 "Endgültig löschen"
             } else {
