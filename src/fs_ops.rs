@@ -1182,15 +1182,7 @@ mod tests {
     fn privileged_listing_protocol_preserves_non_utf8_paths() {
         let path = b"/tmp/lumen-invalid-\xff";
         let fields: [&[u8]; 9] = [
-            path,
-            b"\x00",
-            b"\x00",
-            b"\x00",
-            b"\x00",
-            b"42",
-            b"",
-            b"",
-            b"33188",
+            path, b"\x00", b"\x00", b"\x00", b"\x00", b"42", b"", b"", b"33188",
         ];
         let mut payload = Vec::new();
         for field in fields {
@@ -1199,10 +1191,7 @@ mod tests {
         }
         let entries = super::decode_entries(&payload);
         assert_eq!(entries.len(), 1);
-        assert_eq!(
-            entries[0].path.as_os_str().as_bytes(),
-            path,
-        );
+        assert_eq!(entries[0].path.as_os_str().as_bytes(), path,);
         assert_eq!(entries[0].size, 42);
     }
 
