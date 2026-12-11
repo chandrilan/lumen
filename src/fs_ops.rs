@@ -158,6 +158,196 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     read_dir_impl(path, show_hidden, false)
 }
 
+
+/// Unterstützte Archivfamilien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveKind {
+    Tar,
+    Zip,
+}
+
+/// Erkennt unterstützte TAR- und ZIP-Endungen.
+pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".zip") {
+        Some(ArchiveKind::Zip)
+    } else if [
+        ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz",
+        ".tbz2", ".tar.zst", ".tzst",
+    ]
+    .iter()
+    .any(|suffix| name.ends_with(suffix))
+    {
+        Some(ArchiveKind::Tar)
+    } else {
+        None
+    }
+}
+
+/// Listet Archivpfade auf, ohne das Archiv zu entpacken.
+pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
+    let kind = archive_kind(path)
+        .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
+    let output = match kind {
+        ArchiveKind::Tar => Command::new("tar").arg("-tf").arg(path).output(),
+        ArchiveKind::Zip => Command::new("unzip").arg("-Z1").arg(path).output(),
+    }
+    .map_err(|error| {
+        if error.kind() == ErrorKind::NotFound {
+            io::Error::new(
+                ErrorKind::NotFound,
+                match kind {
+                    ArchiveKind::Tar => "tar ist nicht installiert",
+                    ArchiveKind::Zip => "unzip ist nicht installiert",
+                },
+            )
+        } else {
+            error
+        }
+    })?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .next()
+                .unwrap_or("Archiv konnte nicht gelesen werden"),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| {
+            line.chars()
+                .filter(|character| !character.is_control())
+                .collect::<String>()
+        })
+        .collect())
+}
+
+/// Entpackt ein Archiv in das Ziel, ohne vorhandene Dateien zu überschreiben.
+pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
+    let kind = archive_kind(path)
+        .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
+    let output = match kind {
+        ArchiveKind::Tar => Command::new("tar")
+            .arg("--extract")
+            .arg("--file")
+            .arg(path)
+            .arg("--directory")
+            .arg(destination)
+            .arg("--no-same-owner")
+            .arg("--keep-old-files")
+            .arg("--no-overwrite-dir")
+            .output(),
+        ArchiveKind::Zip => Command::new("unzip")
+            .arg("-n")
+            .arg(path)
+            .arg("-d")
+            .arg(destination)
+            .output(),
+    }?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .next()
+                .unwrap_or("Archiv konnte nicht entpackt werden"),
+        ))
+    }
+}
+
+/// Erstellt ein neues Archiv aus direkten Einträgen des Quellordners.
+///
+/// Das Archiv wird zunächst in einem temporären Verzeichnis auf demselben
+/// Dateisystem erstellt und anschließend ohne Überschreiben veröffentlicht.
+pub fn create_archive(
+    destination: &Path,
+    source_dir: &Path,
+    sources: &[PathBuf],
+) -> io::Result<()> {
+    if sources.is_empty() {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "keine Dateien ausgewählt"));
+    }
+    let kind = archive_kind(destination)
+        .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Endung .tar, .tar.gz, .tar.xz, .tar.bz2, .tar.zst oder .zip verwenden"))?;
+    let names: Vec<&OsStr> = sources
+        .iter()
+        .map(|source| {
+            if source.parent() != Some(source_dir) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "Archivquellen müssen im aktuellen Ordner liegen",
+                ));
+            }
+            source.file_name().ok_or_else(|| {
+                io::Error::new(ErrorKind::InvalidInput, "ungültiger Archiv-Eintrag")
+            })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stage = tempfile::Builder::new()
+        .prefix(".lumen-archive-")
+        .tempdir_in(parent)?;
+    let staged_archive = stage.path().join(
+        destination
+            .file_name()
+            .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ungültiger Archivname"))?,
+    );
+    let mut command = match kind {
+        ArchiveKind::Zip => {
+            let mut command = Command::new("zip");
+            command.arg("-r").arg("-q").arg(&staged_archive).arg("--");
+            command
+        }
+        ArchiveKind::Tar => {
+            let filename = destination
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            let mut command = Command::new("tar");
+            if filename.ends_with(".tar.xz") || filename.ends_with(".txz") {
+                command.arg("-cJf");
+            } else if filename.ends_with(".tar.bz2")
+                || filename.ends_with(".tbz")
+                || filename.ends_with(".tbz2")
+            {
+                command.arg("-cjf");
+            } else if filename.ends_with(".tar.zst") || filename.ends_with(".tzst") {
+                command.arg("--zstd").arg("-cf");
+            } else if filename.ends_with(".tar.gz") || filename.ends_with(".tgz") {
+                command.arg("-czf");
+            } else {
+                command.arg("-cf");
+            }
+            command
+                .arg(&staged_archive)
+                .arg("-C")
+                .arg(source_dir)
+                .arg("--");
+            command
+        }
+    };
+    if kind == ArchiveKind::Zip {
+        command.current_dir(source_dir);
+    }
+    command.args(names);
+    let output = command.output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .next()
+                .unwrap_or("Archiv konnte nicht erstellt werden"),
+        ));
+    }
+    rename(&staged_archive, destination)
+}
+
 /// Liest ein Verzeichnis und berechnet zusätzlich rekursive Statistiken echter Ordner.
 pub fn read_dir_with_stats(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     read_dir_impl(path, show_hidden, true)
