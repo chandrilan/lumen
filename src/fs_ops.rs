@@ -764,6 +764,33 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn tar_archive_can_be_created_listed_and_extracted_without_overwriting() -> io::Result<()> {
+        if Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let source = tmp.path().join("source");
+        fs::create_dir(&source)?;
+        fs::write(source.join("file.txt"), "archive data")?;
+        let archive = tmp.path().join("bundle.tar.gz");
+        create_archive(&archive, tmp.path(), std::slice::from_ref(&source))?;
+        let entries = list_archive(&archive)?;
+        assert!(entries.iter().any(|entry| entry == "source/file.txt"));
+
+        let destination = tmp.path().join("extracted");
+        fs::create_dir(&destination)?;
+        extract_archive(&archive, &destination)?;
+        let extracted = destination.join("source/file.txt");
+        assert_eq!(fs::read_to_string(&extracted)?, "archive data");
+
+        fs::write(&extracted, "keep existing data")?;
+        assert!(extract_archive(&archive, &destination).is_err());
+        assert_eq!(fs::read_to_string(extracted)?, "keep existing data");
+        Ok(())
+    }
+
     #[test]
     fn natural_order_compares_numbers_by_value() {
         assert_eq!(natural_cmp("file2", "file10"), Ordering::Less);
