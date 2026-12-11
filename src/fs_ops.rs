@@ -187,6 +187,7 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
 pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
     let kind = archive_kind(path)
         .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
+    validate_archive_types(path, kind)?;
     let output = match kind {
         ArchiveKind::Tar => Command::new("tar").arg("-tf").arg(path).output(),
         ArchiveKind::Zip => Command::new("unzip").arg("-Z1").arg(path).output(),
@@ -249,6 +250,40 @@ fn validate_archive_member(member: &Path) -> io::Result<()> {
             ErrorKind::PermissionDenied,
             format!("unsicherer Archivpfad: {}", member.display()),
         ));
+    }
+    Ok(())
+}
+
+/// Weist Symlinks, Hardlinks und Spezialdateien zurück. Sie könnten beim
+/// Entpacken nachfolgende Einträge aus dem Zielverzeichnis heraus umleiten.
+fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
+    let output = match kind {
+        ArchiveKind::Tar => Command::new("tar").arg("-tvf").arg(path).output(),
+        ArchiveKind::Zip => Command::new("zipinfo").arg("-l").arg(path).output(),
+    }?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .next()
+                .unwrap_or("Archivtypen konnten nicht geprüft werden"),
+        ));
+    }
+    let listing = std::str::from_utf8(&output.stdout)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "ungültige Archiv-Metadaten"))?;
+    for line in listing.lines() {
+        let Some(kind) = line.as_bytes().first().copied() else {
+            continue;
+        };
+        // TAR und zipinfo beginnen Eintragszeilen mit dem Dateityp bzw.
+        // den Unix-Rechten. Reguläre Dateien beginnen mit '-' und Ordner
+        // mit 'd'. Andere Typen werden bewusst nicht extrahiert.
+        if !matches!(kind, b'-' | b'd') {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "Archiv enthält Symlinks, Hardlinks oder Spezialdateien",
+            ));
+        }
     }
     Ok(())
 }
