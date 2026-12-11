@@ -187,7 +187,6 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
 pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
     let kind = archive_kind(path)
         .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
-    validate_archive_types(path, kind)?;
     let output = match kind {
         ArchiveKind::Tar => Command::new("tar").arg("-tf").arg(path).output(),
         ArchiveKind::Zip => Command::new("unzip").arg("-Z1").arg(path).output(),
@@ -296,6 +295,7 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
     list_archive(path)?;
     let kind = archive_kind(path)
         .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
+    validate_archive_types(path, kind)?;
     let output = match kind {
         ArchiveKind::Tar => Command::new("tar")
             .arg("--extract")
