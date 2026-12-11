@@ -294,7 +294,13 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     }
     let room = right.saturating_sub(after_tab + 2);
     let path = truncate_start(&tilde(&app.cwd, app.home.as_ref()), room);
-    buf.put_str(after_tab + 1, 0, &path, Style::new(TEXT, MANTLE).bold(), room);
+    buf.put_str(
+        after_tab + 1,
+        0,
+        &path,
+        Style::new(TEXT, MANTLE).bold(),
+        room,
+    );
 }
 
 fn draw_parent(app: &App, buf: &mut Buffer, rect: Rect) {
