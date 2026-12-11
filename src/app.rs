@@ -291,9 +291,7 @@ impl App {
 
     fn read_parent(&self) -> Vec<Entry> {
         if let Some((mount, _)) = self.archive_mounts.iter().find(|(mount, _)| mount.root == self.cwd) {
-            return mount.parent.parent()
-                .and_then(|parent| fs_ops::read_dir(parent, self.show_hidden).ok())
-                .unwrap_or_default();
+            return fs_ops::read_dir(&mount.parent, self.show_hidden).unwrap_or_default();
         }
         self.cwd
             .parent()
@@ -316,7 +314,7 @@ impl App {
 
     fn mount_archive(&mut self, archive: PathBuf) {
         let parent = self.cwd.clone();
-        let Some(name) = archive.file_name().map(|name| name.to_os_string()) else { return };
+        if archive.file_name().is_none() { return; }
         let temp = match tempfile::TempDir::new() {
             Ok(temp) => temp,
             Err(error) => return self.fail(format!("Archiv-Mount: {}", fs_ops::describe(&error))),
@@ -328,7 +326,6 @@ impl App {
         self.archive_mounts.push((ArchiveMount { root: root.clone(), archive: archive.clone(), parent }, temp));
         self.change_dir(root, None);
         self.info(format!("Archiv geöffnet: {} (schreibgeschützt)", file_label(&archive)));
-        let _ = name;
     }
 
     fn current_name(&self) -> Option<String> {
