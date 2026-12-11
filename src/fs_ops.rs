@@ -1354,6 +1354,20 @@ mod tests {
     }
 
     #[test]
+    fn archive_mount_files_are_read_only_but_removable() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let root = tmp.path().join("mount");
+        fs::create_dir(&root)?;
+        let file = root.join("payload.txt");
+        fs::write(&file, "payload")?;
+        make_archive_files_read_only(&root)?;
+        let mode = fs::metadata(&file)?.permissions().mode();
+        assert_eq!(mode & 0o222, 0);
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
     fn privileged_listing_protocol_preserves_non_utf8_paths() {
         let path = b"/tmp/lumen-invalid-\xff";
         let fields: [&[u8]; 9] = [
