@@ -115,6 +115,13 @@ pub struct Clipboard {
 }
 
 #[derive(Debug)]
+struct ArchiveMount {
+    root: PathBuf,
+    archive: PathBuf,
+    parent: PathBuf,
+}
+
+#[derive(Debug)]
 pub struct App {
     pub cwd: PathBuf,
     /// Alle Einträge des Ordners; `visible` verweist auf die gefilterte Auswahl.
@@ -139,6 +146,8 @@ pub struct App {
     pub message: Option<Message>,
     pub preview: Preview,
     pub home: Option<PathBuf>,
+    /// Temporär entpackte, schreibgeschützte Archive für echte Verzeichnisnavigation.
+    archive_mounts: Vec<(ArchiveMount, tempfile::TempDir)>,
 }
 
 fn file_label(path: &Path) -> String {
@@ -252,6 +261,7 @@ impl App {
             message: None,
             preview: Preview::None,
             home: env::var_os("HOME").map(PathBuf::from),
+            archive_mounts: Vec::new(),
         };
         app.parent = app.read_parent();
         app.rebuild_view(None);
@@ -280,10 +290,45 @@ impl App {
     // ---- Ansicht ---------------------------------------------------------
 
     fn read_parent(&self) -> Vec<Entry> {
+        if let Some((mount, _)) = self.archive_mounts.iter().find(|(mount, _)| mount.root == self.cwd) {
+            return mount.parent.parent()
+                .and_then(|parent| fs_ops::read_dir(parent, self.show_hidden).ok())
+                .unwrap_or_default();
+        }
         self.cwd
             .parent()
             .and_then(|parent| fs_ops::read_dir(parent, self.show_hidden).ok())
             .unwrap_or_default()
+    }
+
+    /// Anzeige-Pfad: Archivname plus virtueller Unterpfad statt temporärem Mountpoint.
+    pub fn display_cwd(&self) -> String {
+        if let Some((mount, _)) = self.archive_mounts.iter().find(|(mount, _)| self.cwd.starts_with(&mount.root)) {
+            let relative = self.cwd.strip_prefix(&mount.root).unwrap_or(Path::new(""));
+            return format!("{}::/{}", mount.archive.display(), relative.display());
+        }
+        self.cwd.display().to_string()
+    }
+
+    fn in_archive_mount(&self, path: &Path) -> bool {
+        self.archive_mounts.iter().any(|(mount, _)| path.starts_with(&mount.root))
+    }
+
+    fn mount_archive(&mut self, archive: PathBuf) {
+        let parent = self.cwd.clone();
+        let Some(name) = archive.file_name().map(|name| name.to_os_string()) else { return };
+        let temp = match tempfile::TempDir::new() {
+            Ok(temp) => temp,
+            Err(error) => return self.fail(format!("Archiv-Mount: {}", fs_ops::describe(&error))),
+        };
+        if let Err(error) = fs_ops::extract_archive(&archive, temp.path()) {
+            return self.fail(format!("{}: {}", file_label(&archive), fs_ops::describe(&error)));
+        }
+        let root = temp.path().to_path_buf();
+        self.archive_mounts.push((ArchiveMount { root: root.clone(), archive: archive.clone(), parent }, temp));
+        self.change_dir(root, None);
+        self.info(format!("Archiv geöffnet: {} (schreibgeschützt)", file_label(&archive)));
+        let _ = name;
     }
 
     fn current_name(&self) -> Option<String> {
@@ -509,6 +554,12 @@ impl App {
     }
 
     fn go_up(&mut self) {
+        if let Some((mount, _)) = self.archive_mounts.iter().find(|(mount, _)| mount.root == self.cwd) {
+            let parent = mount.parent.clone();
+            let name = file_label(&mount.archive);
+            self.change_dir(parent, Some(name));
+            return;
+        }
         let Some(parent) = self.cwd.parent().map(Path::to_path_buf) else {
             return;
         };
@@ -594,7 +645,7 @@ impl App {
             self.change_dir(path, None);
             Action::Continue
         } else if fs_ops::archive_kind(&path).is_some() {
-            self.info("Archivinhalt rechts · e zum Entpacken");
+            self.mount_archive(path);
             Action::Continue
         } else if is_text_file(&path) {
             if needs_elevation(&path) {
@@ -752,6 +803,9 @@ impl App {
     }
 
     fn apply_rename(&mut self, old: &Path, name: &str) {
+        if self.in_archive_mount(old) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
         if let Err(reason) = fs_ops::validate_name(name) {
             return self.fail(reason);
         }
@@ -773,6 +827,9 @@ impl App {
     }
 
     fn apply_create(&mut self, name: &str, is_dir: bool) {
+        if self.in_archive_mount(&self.cwd) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
         if let Err(reason) = fs_ops::validate_name(name) {
             return self.fail(reason);
         }
@@ -813,6 +870,9 @@ impl App {
     }
 
     fn add_selected_to_archive(&mut self) {
+        if self.in_archive_mount(&self.cwd) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
         let targets = self.targets();
         let archives: Vec<PathBuf> = targets
             .iter()
@@ -851,6 +911,9 @@ impl App {
     }
 
     fn start_archive_create(&mut self) {
+        if self.in_archive_mount(&self.cwd) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
         let paths: Vec<PathBuf> = self
             .targets()
             .into_iter()
@@ -927,6 +990,9 @@ impl App {
 
     fn yank(&mut self, cut: bool) {
         let paths = self.targets();
+        if cut && paths.iter().any(|path| self.in_archive_mount(path)) {
+            return self.fail("Einträge aus Archiven können nur kopiert, nicht ausgeschnitten werden");
+        }
         if paths.is_empty() {
             return;
         }
@@ -940,6 +1006,9 @@ impl App {
     }
 
     fn paste(&mut self) {
+        if self.in_archive_mount(&self.cwd) {
+            return self.fail("Einfügen in Archive ist nicht möglich (schreibgeschützt)");
+        }
         let Some(clipboard) = self.clipboard.as_ref() else {
             return self.info("Zwischenablage ist leer");
         };
@@ -997,6 +1066,9 @@ impl App {
     }
 
     fn run_delete(&mut self, confirm: &Confirm) {
+        if confirm.paths.iter().any(|path| self.in_archive_mount(path)) {
+            return self.fail("Archive sind schreibgeschützt");
+        }
         let (mut done, mut first_error) = (0, None);
         for path in &confirm.paths {
             let result = if confirm.permanent {
