@@ -88,6 +88,8 @@ jobs:
         run: cargo build --release --locked
 
       - name: Smoke-test CLI
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           test "$(target/release/lumen --version)" = "lumen $VERSION"
           target/release/lumen --help >/dev/null
