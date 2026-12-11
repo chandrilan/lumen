@@ -128,6 +128,8 @@ pub struct App {
     pub marks: HashSet<PathBuf>,
     pub favorites: HashSet<PathBuf>,
     pub sort_mode: SortMode,
+    pub tabs: Vec<PathBuf>,
+    pub active_tab: usize,
     pub clipboard: Option<Clipboard>,
     pub mode: Mode,
     pub message: Option<Message>,
@@ -224,6 +226,8 @@ impl App {
             marks: HashSet::new(),
             favorites: load_favorites(),
             sort_mode: SortMode::Name,
+            tabs: vec![cwd.clone()],
+            active_tab: 0,
             clipboard: None,
             mode: Mode::Normal,
             message: None,
@@ -418,6 +422,7 @@ impl App {
         match fs_ops::read_dir(&path, self.show_hidden) {
             Ok(entries) => {
                 self.cwd = path;
+                if let Some(tab) = self.tabs.get_mut(self.active_tab) { *tab = self.cwd.clone(); }
                 self.all = entries;
                 self.filter.clear();
                 self.selected = 0;
@@ -448,6 +453,31 @@ impl App {
                 fs_ops::describe(&error)
             )),
         }
+    }
+
+    fn new_tab(&mut self) {
+        self.tabs.push(self.cwd.clone());
+        self.active_tab = self.tabs.len() - 1;
+        self.info(format!("Tab {} geöffnet", self.active_tab + 1));
+    }
+
+    fn next_tab(&mut self) {
+        if self.tabs.len() < 2 { return; }
+        self.active_tab = (self.active_tab + 1) % self.tabs.len();
+        let path = self.tabs[self.active_tab].clone();
+        self.change_dir(path, None);
+        self.info(format!("Tab {}/{}", self.active_tab + 1, self.tabs.len()));
+    }
+
+    fn close_tab(&mut self) {
+        if self.tabs.len() == 1 {
+            return self.info("Mindestens ein Tab bleibt geöffnet");
+        }
+        self.tabs.remove(self.active_tab);
+        self.active_tab = self.active_tab.min(self.tabs.len() - 1);
+        let path = self.tabs[self.active_tab].clone();
+        self.change_dir(path, None);
+        self.info(format!("Tab {}/{}", self.active_tab + 1, self.tabs.len()));
     }
 
     fn go_up(&mut self) {
@@ -567,6 +597,9 @@ impl App {
             Key::Char('f') => self.toggle_favorite(),
             Key::Char('F') => self.next_favorite(),
             Key::Char('s') => self.cycle_sort(),
+            Key::Ctrl('t') => self.new_tab(),
+            Key::Ctrl('w') => self.close_tab(),
+            Key::Tab => self.next_tab(),
             Key::Char(':') => {
                 self.mode = Mode::Input(Input::new(InputKind::GoTo, &self.cwd.to_string_lossy()))
             }
