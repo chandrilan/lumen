@@ -285,13 +285,7 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     let tab_label = format!(" {}:{} ", app.active_tab + 1, app.tabs.len());
     let tab_x = used + 1;
     let tab_style = Style::new(CRUST, SURFACE1).bold();
-    let after_tab = buf.put_str(
-        tab_x,
-        0,
-        &tab_label,
-        tab_style,
-        width.saturating_sub(tab_x),
-    );
+    let after_tab = buf.put_str(tab_x, 0, &tab_label, tab_style, width.saturating_sub(tab_x));
 
     let mut right = width;
     if let Some(query) = &app.content_search {
