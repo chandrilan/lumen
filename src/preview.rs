@@ -115,10 +115,13 @@ mod tests {
         Ok(())
     }
 
-
     #[test]
     fn tar_archive_is_previewed_without_extraction() -> io::Result<()> {
-        if std::process::Command::new("tar").arg("--version").output().is_err() {
+        if std::process::Command::new("tar")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
             return Ok(());
         }
         let tmp = TempDir::new()?;
