@@ -1470,6 +1470,9 @@ mod tests {
         assert!(app.stats_enabled);
         assert_eq!(names(&app), ["large", "small"]);
         assert_eq!(app.entry_at(0).map(|entry| entry.size), Some(10));
+        fs::write(tmp.path().join("large/new.txt"), "changed after first calculation")?;
+        app.reload(None);
+        assert_eq!(app.entry_at(0).map(|entry| entry.size), Some(10));
         Ok(())
     }
 
