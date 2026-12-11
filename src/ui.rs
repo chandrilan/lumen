@@ -304,10 +304,11 @@ fn draw_header(app: &App, buf: &mut Buffer) {
         let label = format!(" / {} ", truncate(&app.filter, 20));
         right -= right_aligned(buf, right, 0, &label, Style::new(CRUST, YELLOW).bold()) + 1;
     }
-    let room = right.saturating_sub(after_tab + 2);
+    let path_x = tab_x + after_tab + 1;
+    let room = right.saturating_sub(path_x + 1);
     let path = truncate_start(&tilde(&app.cwd, app.home.as_ref()), room);
     buf.put_str(
-        after_tab + 1,
+        path_x,
         0,
         &path,
         Style::new(TEXT, MANTLE).bold(),
@@ -617,24 +618,20 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 31] = [
+    const LINES: [(&str, &str); 26] = [
         ("Navigation", ""),
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
-        ("→ l  Enter", "Öffnen / hinein"),
+        ("→ l  Enter", "Ordner öffnen / Text mit nano bearbeiten"),
         ("g G  Home End", "Anfang / Ende"),
         ("PgUp PgDn", "Seitenweise"),
-        ("~", "Home-Ordner"),
-        ("Ctrl-T / Tab", "Neuen Tab / nächsten Tab"),
-        ("Ctrl-W", "Tab schließen"),
-        ("f", "Favorit hinzufügen/entfernen"),
-        ("F", "Nächsten Favoriten öffnen"),
-        (":", "Pfad direkt öffnen"),
+        ("~  :", "Home-Ordner / Pfad direkt öffnen"),
+        ("Ctrl-T / Tab / Ctrl-W", "Tabs öffnen / wechseln / schließen"),
+        ("f / F", "Favorit setzen / nächsten Favoriten öffnen"),
         ("Ansicht", ""),
-        (".", "Versteckte Dateien"),
+        (".  /", "Versteckte Dateien / Namensfilter"),
         ("s", "Sortierung: Name / Größe / Änderung"),
         ("Ctrl-F", "Rekursive Suche in Dateiinhalten (ripgrep)"),
-        ("/", "Filtern"),
         ("R  F5", "Neu laden"),
         ("Dateien", ""),
         ("Space", "Markieren"),
@@ -647,7 +644,6 @@ fn draw_help(buf: &mut Buffer) {
         ("Esc", "Filter · Markierung aufheben"),
         ("?  F1", "Diese Hilfe"),
         ("q  Ctrl-C", "Beenden"),
-        ("", ""),
         ("", "Beliebige Taste schließt die Hilfe"),
     ];
     let (width, height) = (buf.width(), buf.height());
