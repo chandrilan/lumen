@@ -115,15 +115,29 @@ impl Terminal {
 
     pub fn run_nano(&mut self, path: &Path) -> io::Result<()> {
         terminal::disable_raw_mode()?;
-        execute!(self.stdout, ResetColor, EnableLineWrap, Show, LeaveAlternateScreen)?;
+        execute!(
+            self.stdout,
+            ResetColor,
+            EnableLineWrap,
+            Show,
+            LeaveAlternateScreen
+        )?;
         let result = Command::new("nano").arg(path).status();
         let restore = (|| {
-            execute!(self.stdout, EnterAlternateScreen, Hide, DisableLineWrap, ResetColor)?;
+            execute!(
+                self.stdout,
+                EnterAlternateScreen,
+                Hide,
+                DisableLineWrap,
+                ResetColor
+            )?;
             terminal::enable_raw_mode()
         })();
         match (result, restore) {
             (Ok(status), Ok(())) if status.success() => Ok(()),
-            (Ok(status), Ok(())) => Err(io::Error::other(format!("nano wurde mit {status} beendet"))),
+            (Ok(status), Ok(())) => {
+                Err(io::Error::other(format!("nano wurde mit {status} beendet")))
+            }
             (Err(error), Ok(())) => Err(error),
             (_, Err(error)) => Err(error),
         }
