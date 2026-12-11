@@ -41,3 +41,14 @@ Diese Liste trennt automatisierte Prüfungen von manueller Qualifikation. Ein gr
 ## Abbruchkriterien
 
 Kein Release veröffentlichen, wenn eine automatisierte Prüfung fehlschlägt, Dateioperationen vorhandene Ziele überschreiben, ein Terminalzustand dauerhaft beschädigt wird oder der Installationspfad nicht reproduzierbar funktioniert. Offene manuelle Prüfungen müssen als Einschränkung transparent dokumentiert werden.
+
+
+## GitHub-Release auslösen
+
+1. Sicherstellen, dass \`main\` den gewünschten Release-Stand enthält und CI grün ist.
+2. Unter **Actions → Release → Run workflow** den Branch \`main\` wählen.
+3. Die Paketversion ohne Präfix eintragen (für diesen Stand: \`1.0.0\`).
+4. Der Workflow prüft Version, Lizenz, Formatierung, Clippy, Tests, Rust 1.87 und den Release-Build.
+5. Erst nach allen Gates erzeugt er den annotierten Tag \`v1.0.0\`, baut das Archiv, prüft SHA-256 und veröffentlicht das GitHub-Release.
+
+Workflow: https://github.com/f-logging2030/lumen/actions/workflows/release.yml
