@@ -1,4 +1,4 @@
-.TH LUMEN 1 "December 2026" "lumen 1.0.0" "User Commands"
+.TH LUMEN 1 "December 2026" "lumen 1.1.0" "User Commands"
 .SH NAME
 lumen \- fast, focused terminal file manager for Linux
 .SH SYNOPSIS
@@ -80,7 +80,7 @@ command provides trash integration.
 .SH SAFETY
 Lumen runs with the invoking user's permissions. Copy and rename operations refuse to overwrite existing targets. Permanent deletion cannot be undone. Prefer the trash action when available.
 .SH FILES
-No persistent configuration files are currently created.
+Favorites are stored in $XDG_CONFIG_HOME/lumen/favorites or, if unset, ~/.config/lumen/favorites.
 .SH SEE ALSO
 .BR xdg-open (1),
 .BR gio (1)
