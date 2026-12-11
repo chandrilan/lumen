@@ -12,6 +12,18 @@ use std::process::{Command, Stdio};
 use std::str::Chars;
 use std::thread;
 use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static ADMIN_SESSION: AtomicBool = AtomicBool::new(false);
+
+/// Wird nach erfolgreicher sudo-Authentifizierung für diese Prozesssitzung aktiviert.
+pub fn set_admin_session(enabled: bool) {
+    ADMIN_SESSION.store(enabled, Ordering::Release);
+}
+
+fn admin_session_active() -> bool {
+    ADMIN_SESSION.load(Ordering::Acquire)
+}
 
 /// Ein Eintrag in einem Verzeichnis.
 #[derive(Debug, Clone)]
