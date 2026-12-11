@@ -1048,8 +1048,7 @@ pub fn read_file_prefix(path: &Path, max_bytes: u64) -> io::Result<(u64, Vec<u8>
     }
 }
 
-/// Entfernt Schreibrechte von regulären Dateien in einem temporären Archiv-Mount.
-/// Verzeichnisse bleiben für die sichere TempDir-Bereinigung beschreibbar.
+/// Entfernt Schreibrechte aus einem temporären Archiv-Mount.
 pub fn make_archive_files_read_only(root: &Path) -> io::Result<()> {
     for item in fs::read_dir(root)? {
         let path = item?.path();
@@ -1061,11 +1060,36 @@ pub fn make_archive_files_read_only(root: &Path) -> io::Result<()> {
             ));
         }
         if metadata.is_dir() {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(permissions.mode() | 0o700);
+            fs::set_permissions(&path, permissions)?;
             make_archive_files_read_only(&path)?;
+            let metadata = fs::metadata(&path)?;
+            let mut permissions = metadata.permissions();
+            permissions.set_mode((permissions.mode() | 0o500) & !0o222);
+            fs::set_permissions(&path, permissions)?;
         } else if metadata.is_file() {
             let mut permissions = metadata.permissions();
-            permissions.set_mode(permissions.mode() & !0o222);
+            permissions.set_mode((permissions.mode() | 0o400) & !0o222);
             fs::set_permissions(path, permissions)?;
+        }
+    }
+    let metadata = fs::metadata(root)?;
+    let mut permissions = metadata.permissions();
+    permissions.set_mode((permissions.mode() | 0o500) & !0o222);
+    fs::set_permissions(root, permissions)
+}
+
+/// Stellt vor dem Drop des TempDir die Schreibrechte der Verzeichnisse wieder her.
+pub fn make_archive_mount_writable(root: &Path) -> io::Result<()> {
+    let metadata = fs::metadata(root)?;
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() | 0o700);
+    fs::set_permissions(root, permissions)?;
+    for item in fs::read_dir(root)? {
+        let path = item?.path();
+        if fs::symlink_metadata(&path)?.is_dir() {
+            make_archive_mount_writable(&path)?;
         }
     }
     Ok(())
