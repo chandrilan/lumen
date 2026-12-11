@@ -189,7 +189,6 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
         "copy" => copy_path(path(0)?, path(1)?),
         "move" => move_path(path(0)?, path(1)?),
         "remove" => remove_path(path(0)?),
-        "trash" => trash(path(0)?),
         "extract" => extract_archive(path(0)?, path(1)?),
         "archive-create" => {
             let destination = path(0)?;
