@@ -449,7 +449,7 @@ impl App {
         if let Err(reason) = fs_ops::validate_name(name) {
             return self.fail(reason);
         }
-        if old.file_name().is_some_and(|current| current == name) {
+        if old.file_name().is_some_and(|current| current.to_string_lossy() == name) {
             return;
         }
         match fs_ops::rename(old, &old.with_file_name(name)) {
