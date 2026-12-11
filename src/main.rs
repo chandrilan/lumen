@@ -114,6 +114,12 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
                         }
                         app.refresh_after_external();
                     }
+                    Action::View(path) => {
+                        if let Err(error) = term.run_nano_view(&path) {
+                            eprintln!("lumen: {error}");
+                        }
+                        app.refresh_after_external();
+                    }
                     Action::EditAsRoot(path) => {
                         match term.run_nano(&path, true) {
                             Ok(()) => fs_ops::set_admin_session(true),
