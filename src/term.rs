@@ -3,7 +3,7 @@
 use std::io::{self, IsTerminal, Stdout, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Once};
+use std::sync::{Once, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
