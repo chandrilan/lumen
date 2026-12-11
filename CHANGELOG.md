@@ -2,6 +2,16 @@
 
 Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog; Versionierung folgt Semantic Versioning.
 
+## [1.1.0] – 2026-12-11
+
+### Neu
+- Persistente Verzeichnis-Favoriten mit schnellem Weiterschalten.
+- Umschaltbare Sortierung nach Name, Größe und Änderungszeit (Ordner bleiben zuerst).
+- Mehrfachauswahl, Sammeloperationen, Dateigrößen, Vorschau und Papierkorb waren bereits Bestandteil von 1.0.0.
+
+### Grenzen
+- Die rekursive Dateiinhaltsuche und Archivnavigation/-verwaltung sind noch nicht Bestandteil dieses Releases.
+
 ## [1.0.0] – 2026-12-11
 
 Erster stabiler Release-Kandidat der fokussierten Linux-Terminal-Dateiverwaltung.
