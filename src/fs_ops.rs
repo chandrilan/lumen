@@ -67,10 +67,10 @@ fn encode_entries(entries: &[Entry]) -> io::Result<()> {
         let path = entry.path.as_os_str().as_bytes();
         let fields = [
             path.to_vec(),
-            vec![u8::from(entry.is_dir)],
-            vec![u8::from(entry.is_symlink)],
-            vec![u8::from(entry.is_broken)],
-            vec![u8::from(entry.is_executable)],
+            vec![if entry.is_dir { b'1' } else { b'0' }],
+            vec![if entry.is_symlink { b'1' } else { b'0' }],
+            vec![if entry.is_broken { b'1' } else { b'0' }],
+            vec![if entry.is_executable { b'1' } else { b'0' }],
             entry.size.to_string().into_bytes(),
             entry
                 .directory_items
@@ -109,7 +109,7 @@ fn decode_entries(output: &[u8]) -> Vec<Entry> {
                 .and_then(|value| value.parse::<u64>().ok())
                 .unwrap_or(0)
         };
-        let flag = |field: &[u8]| field == [1];
+        let flag = |field: &[u8]| field == b"1";
         entries.push(Entry {
             name,
             path,
