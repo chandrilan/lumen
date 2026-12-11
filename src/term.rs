@@ -1,6 +1,6 @@
 //! Sichere Terminalintegration über Crossterm statt handgeschriebenem libc-FFI.
 
-use std::io::{self, Stdout, Write};
+use std::io::{self, IsTerminal, Stdout, Write};
 use std::sync::Once;
 use std::time::Duration;
 
@@ -69,6 +69,12 @@ pub struct Terminal {
 impl Terminal {
     /// Aktiviert Raw-Mode und den alternativen Bildschirm.
     pub fn enter() -> io::Result<Self> {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "lumen benötigt ein interaktives Terminal auf stdin und stdout",
+            ));
+        }
         terminal::enable_raw_mode()?;
         let mut stdout = io::stdout();
         if let Err(error) = execute!(
@@ -78,6 +84,13 @@ impl Terminal {
             DisableLineWrap,
             ResetColor
         ) {
+            let _ = execute!(
+                stdout,
+                ResetColor,
+                EnableLineWrap,
+                Show,
+                LeaveAlternateScreen
+            );
             let _ = terminal::disable_raw_mode();
             return Err(error);
         }
