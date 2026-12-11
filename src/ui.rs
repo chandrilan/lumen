@@ -572,7 +572,7 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 25] = [
+    const LINES: [(&str, &str); 28] = [
         ("Navigation", ""),
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
@@ -580,9 +580,12 @@ fn draw_help(buf: &mut Buffer) {
         ("g G  Home End", "Anfang / Ende"),
         ("PgUp PgDn", "Seitenweise"),
         ("~", "Home-Ordner"),
+        ("f", "Favorit hinzufügen/entfernen"),
+        ("F", "Nächsten Favoriten öffnen"),
         (":", "Pfad direkt öffnen"),
         ("Ansicht", ""),
         (".", "Versteckte Dateien"),
+        ("s", "Sortierung: Name / Größe / Änderung"),
         ("/", "Filtern"),
         ("R  F5", "Neu laden"),
         ("Dateien", ""),
