@@ -1270,6 +1270,7 @@ mod tests {
         app.select(index);
         press(&mut app, &[Key::Enter, Key::Enter]);
         assert_eq!(names(&app), ["from-archive.txt"]);
+        assert!(matches!(app.handle_key(Key::Enter), Action::View(_)));
         press(
             &mut app,
             &[Key::Char('y'), Key::Left, Key::Left, Key::Char('p')],
