@@ -59,6 +59,11 @@ jobs:
           fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
+      - name: Check installer and completion syntax
+        run: |
+          sh -n install.sh
+          bash -n completions/lumen.bash
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -82,6 +87,11 @@ jobs:
       - name: Build optimized binary
         run: cargo build --release --locked
 
+      - name: Smoke-test CLI
+        run: |
+          test "$(target/release/lumen --version)" = "lumen $VERSION"
+          target/release/lumen --help >/dev/null
+
       - name: Package and checksum
         run: |
           set -euo pipefail
@@ -93,6 +103,8 @@ jobs:
           tar -C dist/package -czf "dist/lumen-x86_64-unknown-linux-gnu.tar.gz" lumen LICENSE README.md docs completions
           cd dist
           sha256sum lumen-x86_64-unknown-linux-gnu.tar.gz > checksums.txt
+          sha256sum --check checksums.txt
+          tar -tzf lumen-x86_64-unknown-linux-gnu.tar.gz | grep -Fx lumen
 
       - name: Create and push annotated version tag
         run: |
