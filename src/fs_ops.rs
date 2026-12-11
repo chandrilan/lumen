@@ -503,7 +503,7 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "ungültige Archiv-Metadaten"))?;
     let (mut entries, mut expanded_bytes) = (0usize, 0u64);
     for line in listing.lines() {
-        let Some(kind) = line.as_bytes().first().copied() else {
+        let Some(entry_type) = line.as_bytes().first().copied() else {
             continue;
         };
         // TAR und zipinfo beginnen Eintragszeilen mit dem Dateityp bzw.
@@ -512,13 +512,13 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
         if line.len() < 10 {
             continue;
         }
-        if matches!(kind, b'l' | b'h' | b'b' | b'c' | b'p' | b's') {
+        if matches!(entry_type, b'l' | b'h' | b'b' | b'c' | b'p' | b's') {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
                 "Archiv enthält Symlinks, Hardlinks oder Spezialdateien",
             ));
         }
-        if matches!(kind, b'-' | b'd') {
+        if matches!(entry_type, b'-' | b'd') {
             let fields: Vec<&str> = line.split_whitespace().collect();
             let size_field = match kind {
                 ArchiveKind::Tar => fields.get(2),
