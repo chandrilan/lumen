@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::iter::Peekable;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -154,6 +154,30 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
             let show_hidden = args.get(2).is_some_and(|value| value == "1");
             let with_stats = args.get(3).is_some_and(|value| value == "1");
             encode_entries(&read_dir_impl(directory, show_hidden, with_stats)?)
+        }
+        "list-archive" => {
+            let entries = list_archive_local(path(0)?)?;
+            let stdout = io::stdout();
+            let mut output = stdout.lock();
+            for entry in entries {
+                output.write_all(entry.as_bytes())?;
+                output.write_all(&[0])?;
+            }
+            output.flush()
+        }
+        "read-file" => {
+            let file_path = path(0)?;
+            let limit = args.get(2).and_then(|value| value.to_str())
+                .and_then(|value| value.parse::<u64>().ok()).unwrap_or(65_536);
+            let metadata = fs::metadata(file_path)?;
+            let mut file = File::open(file_path)?;
+            let mut bytes = Vec::new();
+            file.by_ref().take(limit).read_to_end(&mut bytes)?;
+            let stdout = io::stdout();
+            let mut output = stdout.lock();
+            output.write_all(&metadata.len().to_le_bytes())?;
+            output.write_all(&bytes)?;
+            output.flush()
         }
         "create-file" => create_file(path(0)?),
         "create-dir" => create_dir(path(0)?),
@@ -362,6 +386,23 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
 
 /// Listet Archivpfade auf, ohne das Archiv zu entpacken.
 pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
+    if admin_session_active()
+        && File::open(path).is_err_and(|error| error.kind() == ErrorKind::PermissionDenied)
+    {
+        let output = helper_output("list-archive", &[path.as_os_str()])?;
+        return output.stdout.split(|byte| *byte == 0)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                String::from_utf8(entry.to_vec()).map_err(|_| {
+                    io::Error::new(ErrorKind::InvalidData, "ungültiger Archivdateiname")
+                })
+            })
+            .collect();
+    }
+    list_archive_local(path)
+}
+
+fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
     let kind = archive_kind(path)
         .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
     let output = match kind {
@@ -911,6 +952,31 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         Err("Ungültiger Name".to_owned())
     } else {
         Ok(())
+    }
+}
+
+/// Liest einen begrenzten Dateianfang. Bei fehlenden Leserechten wird
+/// nach expliziter Sitzungsfreigabe der privilegierte Helfer verwendet.
+pub fn read_file_prefix(path: &Path, max_bytes: u64) -> io::Result<(u64, Vec<u8>)> {
+    let read_local = || -> io::Result<(u64, Vec<u8>)> {
+        let metadata = fs::metadata(path)?;
+        let mut file = File::open(path)?;
+        let mut bytes = Vec::new();
+        file.by_ref().take(max_bytes).read_to_end(&mut bytes)?;
+        Ok((metadata.len(), bytes))
+    };
+    match read_local() {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let limit = max_bytes.to_string();
+            let output = helper_output("read-file", &[path.as_os_str(), OsStr::new(&limit)])?;
+            if output.stdout.len() < 8 {
+                return Err(io::Error::new(ErrorKind::InvalidData, "ungültige Helfer-Antwort"));
+            }
+            let mut length = [0u8; 8];
+            length.copy_from_slice(&output.stdout[..8]);
+            Ok((u64::from_le_bytes(length), output.stdout[8..].to_vec()))
+        }
+        result => result,
     }
 }
 
