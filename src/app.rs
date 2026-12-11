@@ -10,7 +10,7 @@ use crate::input::Key;
 use crate::preview::Preview;
 
 /// Ergebnis einer Tastenverarbeitung.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Continue,
     Edit(PathBuf),
