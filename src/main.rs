@@ -73,7 +73,7 @@ fn parse_args() -> io::Result<Cli> {
     Ok(Cli::Run(start.map_or_else(env::current_dir, Ok)?))
 }
 
-fn event_loop(term: &Terminal, app: &mut App) -> io::Result<()> {
+fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
     let (mut width, mut height) = term.size()?;
     let mut screen = Screen::new(width, height, ui::BASE_STYLE);
     let mut dirty = true;
@@ -98,8 +98,13 @@ fn event_loop(term: &Terminal, app: &mut App) -> io::Result<()> {
         if term.poll_input(POLL_MS)? {
             if let Some(key) = term.read_key()? {
                 dirty = true;
-                if app.handle_key(key) == Action::Quit {
-                    return Ok(());
+                match app.handle_key(key) {
+                    Action::Quit => return Ok(()),
+                    Action::Continue => {}
+                    Action::Edit(path) => {
+                        if let Err(error) = term.run_nano(&path) { eprintln!("lumen: {error}"); }
+                        app.refresh_after_external();
+                    }
                 }
             }
         }
@@ -117,8 +122,8 @@ fn run() -> io::Result<()> {
             format!("{}: {}", start.display(), fs_ops::describe(&error)),
         )
     })?;
-    let terminal = Terminal::enter()?;
-    event_loop(&terminal, &mut app)
+    let mut terminal = Terminal::enter()?;
+    event_loop(&mut terminal, &mut app)
 }
 
 fn main() -> ExitCode {
