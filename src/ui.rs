@@ -17,7 +17,7 @@ const MIN_WIDTH: usize = 24;
 const MIN_HEIGHT: usize = 8;
 /// Ab dieser Breite erscheinen Größe und Alter neben dem Namen.
 const DETAILS_MIN_INNER: usize = 32;
-const DETAILS_WIDTH: usize = 11;
+const DETAILS_WIDTH: usize = 16;
 
 pub const BASE_STYLE: Style = Style::new(TEXT, BASE);
 
@@ -240,6 +240,14 @@ fn draw_row(buf: &mut Buffer, inner: Rect, row: &Row<'_>) {
     }
 }
 
+fn compact_count(count: usize) -> String {
+    if count > 9_999 {
+        format!("{}k", count / 1_000)
+    } else {
+        count.to_string()
+    }
+}
+
 fn centered_offset(len: usize, rows: usize, selected: usize) -> usize {
     selected
         .saturating_sub(rows / 2)
@@ -346,8 +354,11 @@ fn draw_main(app: &App, buf: &mut Buffer, rect: Rect, now: SystemTime) {
             break;
         };
         let details = show_details.then(|| {
-            let size = if entry.is_dir {
-                String::new()
+            let size = if entry.is_dir && !entry.is_symlink {
+                entry.directory_items.map_or_else(
+                    || "–".to_owned(),
+                    |count| format!("{}·{}", fs_ops::human_size(entry.size), compact_count(count)),
+                )
             } else {
                 fs_ops::human_size(entry.size)
             };
@@ -463,10 +474,17 @@ fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
     }
 
     let Some(entry) = app.current() else { return };
-    let detail = match &app.preview {
-        Preview::Dir { total, .. } if entry.is_dir => count_label(*total),
-        Preview::Empty if entry.is_dir => "leer".to_owned(),
-        _ => fs_ops::human_size(entry.size),
+    let detail = if entry.is_dir && !entry.is_symlink {
+        entry.directory_items.map_or_else(
+            || "Größe/Anzahl nicht vollständig lesbar".to_owned(),
+            |count| format!("{} · {}", fs_ops::human_size(entry.size), count_label(count)),
+        )
+    } else {
+        match &app.preview {
+            Preview::Dir { total, .. } if entry.is_dir => count_label(*total),
+            Preview::Empty if entry.is_dir => "leer".to_owned(),
+            _ => fs_ops::human_size(entry.size),
+        }
     };
     let line = format!(" {}  {}", entry.mode_string(), detail);
     buf.put_str(1, y, &line, text, right.saturating_sub(1));
