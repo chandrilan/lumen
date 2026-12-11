@@ -9,7 +9,7 @@ use std::iter::Peekable;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::str::Chars;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
@@ -458,10 +458,16 @@ fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
                 "Archiv enthält mehr als 100.000 Einträge",
             ));
         }
-        if !seen.insert(line.trim_end_matches('/').to_owned()) {
+        let mut normalized = PathBuf::new();
+        for component in Path::new(line).components() {
+            if let Component::Normal(part) = component {
+                normalized.push(part);
+            }
+        }
+        if normalized.as_os_str().is_empty() || !seen.insert(normalized) {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
-                format!("doppelter Archivpfad: {line}"),
+                format!("doppelter oder leerer Archivpfad: {line}"),
             ));
         }
         entries.push(line.to_owned());
@@ -471,8 +477,6 @@ fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
 
 /// Verhindert absolute Archivpfade und Pfadkomponenten, die aus dem Zielordner führen.
 fn validate_archive_member(member: &Path) -> io::Result<()> {
-    use std::path::Component;
-
     if member.as_os_str().is_empty()
         || member.is_absolute()
         || member.components().any(|component| {
