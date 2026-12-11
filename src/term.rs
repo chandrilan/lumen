@@ -2,8 +2,9 @@
 
 use std::io::{self, IsTerminal, Stdout, Write};
 use std::path::Path;
-use std::process::Command;
-use std::sync::Once;
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Once};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossterm::cursor::{Hide, Show};
@@ -62,10 +63,24 @@ fn install_panic_hook() {
     });
 }
 
+#[derive(Debug)]
+struct SudoKeepalive {
+    stop: mpsc::Sender<()>,
+    worker: JoinHandle<()>,
+}
+
+impl Drop for SudoKeepalive {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        let _ = self.worker.join();
+    }
+}
+
 /// Terminal im Raw-Mode und auf dem alternativen Bildschirm.
 #[derive(Debug)]
 pub struct Terminal {
     stdout: Stdout,
+    sudo_keepalive: Option<SudoKeepalive>,
 }
 
 impl Terminal {
@@ -97,7 +112,10 @@ impl Terminal {
             return Err(error);
         }
         install_panic_hook();
-        Ok(Self { stdout })
+        Ok(Self {
+            stdout,
+            sudo_keepalive: None,
+        })
     }
 
     /// Größe als (Spalten, Zeilen).
@@ -111,6 +129,27 @@ impl Terminal {
         let mut stdout = &self.stdout;
         stdout.write_all(data.as_bytes())?;
         stdout.flush()
+    }
+
+    fn start_sudo_keepalive(&mut self) {
+        if self.sudo_keepalive.is_some() {
+            return;
+        }
+        let (stop, stopped) = mpsc::channel();
+        let worker = thread::spawn(move || loop {
+            match stopped.recv_timeout(Duration::from_secs(60)) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = Command::new("sudo")
+                        .args(["-n", "-v"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+        });
+        self.sudo_keepalive = Some(SudoKeepalive { stop, worker });
     }
 
     pub fn run_nano(&mut self, path: &Path, elevated: bool) -> io::Result<()> {
@@ -130,7 +169,12 @@ impl Terminal {
                 if !status.success() {
                     return Err(io::Error::other("sudo-Authentifizierung abgebrochen"));
                 }
-                Command::new("sudo").arg("nano").arg(path).status()
+                self.start_sudo_keepalive();
+                Command::new("sudo")
+                    .arg("-n")
+                    .arg("nano")
+                    .arg(path)
+                    .status()
             })
         } else {
             Command::new("nano").arg(path).status()
