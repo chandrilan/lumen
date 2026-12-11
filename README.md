@@ -80,6 +80,7 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `PgUp` `PgDn` | Seitenweise navigieren |
 | `Ctrl-U` `Ctrl-D` | Halbe Seite hoch / runter |
 | `~` | Home-Verzeichnis |
+| `:` | Absoluten oder relativen Pfad direkt öffnen |
 | `.` | Versteckte Dateien ein-/ausblenden |
 | `/` | Live-Filter starten |
 | `R` / `F5` | Verzeichnis neu laden |
