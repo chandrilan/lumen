@@ -214,7 +214,7 @@ impl App {
         let cwd = start.canonicalize()?;
         let all = fs_ops::read_dir(&cwd, false)?;
         let mut app = Self {
-            cwd,
+            cwd: cwd.clone(),
             all,
             visible: Vec::new(),
             parent: Vec::new(),
