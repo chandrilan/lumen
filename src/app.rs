@@ -1140,6 +1140,70 @@ mod tests {
     }
 
     #[test]
+    fn archive_opens_as_virtual_directory_and_navigates_back() -> io::Result<()> {
+        if std::process::Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        fs::create_dir_all(tmp.path().join("bundle/nested"))?;
+        fs::write(tmp.path().join("bundle/nested/file.txt"), "archive data")?;
+        let archive = tmp.path().join("bundle.tar.gz");
+        let output = std::process::Command::new("tar")
+            .arg("-czf").arg(&archive)
+            .arg("-C").arg(tmp.path())
+            .arg("bundle")
+            .output()?;
+        assert!(output.status.success());
+
+        let mut app = App::new(tmp.path())?;
+        let archive_index = (0..app.len())
+            .find(|&index| app.entry_at(index).is_some_and(|entry| entry.name == "bundle.tar.gz"))
+            .ok_or_else(|| io::Error::other("Archiv fehlt in Dateiliste"))?;
+        app.select(archive_index);
+        press(&mut app, &[Key::Enter]);
+        assert!(app.display_cwd().contains("bundle.tar.gz::/"));
+        assert_eq!(names(&app), ["bundle"]);
+
+        press(&mut app, &[Key::Enter]);
+        assert_eq!(names(&app), ["nested"]);
+        press(&mut app, &[Key::Left]);
+        assert_eq!(names(&app), ["bundle"]);
+        press(&mut app, &[Key::Left]);
+        assert_eq!(app.cwd, tmp.path());
+        assert_eq!(app.current().map(|entry| entry.name.as_str()), Some("bundle.tar.gz"));
+        Ok(())
+    }
+
+    #[test]
+    fn archive_mount_rejects_mutating_operations() -> io::Result<()> {
+        if std::process::Command::new("tar").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        fs::create_dir(tmp.path().join("bundle"))?;
+        fs::write(tmp.path().join("bundle/file.txt"), "data")?;
+        let archive = tmp.path().join("bundle.tar");
+        let output = std::process::Command::new("tar")
+            .arg("-cf").arg(&archive)
+            .arg("-C").arg(tmp.path())
+            .arg("bundle")
+            .output()?;
+        assert!(output.status.success());
+
+        let mut app = App::new(tmp.path())?;
+        let index = (0..app.len())
+            .find(|&index| app.entry_at(index).is_some_and(|entry| entry.name == "bundle.tar"))
+            .ok_or_else(|| io::Error::other("Archiv fehlt"))?;
+        app.select(index);
+        press(&mut app, &[Key::Enter, Key::Enter]);
+        app.mode = Mode::Input(Input::new(InputKind::NewFile, "blocked.txt"));
+        press(&mut app, &[Key::Enter]);
+        assert!(!app.cwd.join("blocked.txt").exists());
+        assert!(app.message.as_ref().is_some_and(|message| message.is_error));
+        Ok(())
+    }
+
+    #[test]
     fn goto_path_opens_parent_and_selects_file() -> io::Result<()> {
         let (_tmp, mut app) = setup()?;
         let target = app.cwd.join("dir/inner.txt");
