@@ -92,7 +92,9 @@ impl Preview {
             Err(error) => return Self::Error(fs_ops::describe(&error)),
         };
         if buf.contains(&0) {
-            return Self::Binary { size: actual_len.max(len) };
+            return Self::Binary {
+                size: actual_len.max(len),
+            };
         }
         let text = decode(&buf, actual_len > MAX_BYTES);
         let lines = text
