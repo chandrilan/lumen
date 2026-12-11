@@ -124,7 +124,8 @@ pub fn search_content(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
     for bytes in output.stdout.split(|byte| *byte == 0).filter(|part| !part.is_empty()) {
         let path = PathBuf::from(OsString::from_vec(bytes.to_vec()));
         let path = if path.is_absolute() { path } else { root.join(path) };
-        if let Some(entry) = Entry::from_path(path, path_name(&path)) {
+        let name = path_name(&path);
+        if let Some(entry) = Entry::from_path(path, name) {
             if !entry.is_dir {
                 entries.push(entry);
             }
@@ -136,7 +137,10 @@ pub fn search_content(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
 
 fn path_name(path: &Path) -> String {
     path.file_name()
-        .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+        .map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
 }
 
 /// Liest ein Verzeichnis: Ordner zuerst, dann natürlich sortiert (`a2` vor `a10`).
