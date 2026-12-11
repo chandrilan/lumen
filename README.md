@@ -1,81 +1,117 @@
 # lumen
 
-Ein moderner Terminal-Dateimanager für Linux – geschrieben in Rust, **ohne eine einzige Dependency**.
-Nur `std` plus die Funktionen, die jedes Linux ohnehin mitbringt (`termios`, `ioctl`, `poll`, `xdg-open`, `gio`).
+Ein schlanker, moderner Terminal-Dateimanager für Linux – geschrieben in Rust und ohne externe Cargo-Dependencies. Lumen bietet eine dreispaltige Dateiansicht mit Vorschau, schnelle Navigation und grundlegende Dateioperationen direkt im Terminal.
 
-Version 0.1 · Farbschema Catppuccin Mocha · Truecolor-Terminal empfohlen (z. B. COSMIC Terminal)
+> **Status:** frühe Entwicklung (Version 0.1.0). Verhalten und Tastenkürzel können sich noch ändern.
 
-## Features
+## Funktionen
 
-- Drei Spalten: übergeordneter Ordner · aktueller Ordner · Vorschau
-- Vorschau für Textdateien (mit Zeilennummern) und Ordner; Binärdateien werden erkannt
-- Natürliche Sortierung (`file2` vor `file10`), Ordner zuerst
-- Größe, Alter und Rechte, farbige Kennzeichnung nach Dateityp (Ordner, Symlinks, ausführbar, Archive, Medien)
-- Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen (bei Namenskonflikt `name (copy)`)
-- Papierkorb (`gio trash`) und endgültiges Löschen, jeweils mit Rückfrage
-- Umbenennen, neue Datei, neuer Ordner
-- Live-Filter, versteckte Dateien ein-/ausblenden
-- Öffnen mit der Standardanwendung (`xdg-open`)
-- Passt sich der Terminalgröße an (3, 2 oder 1 Spalte), reagiert auf Resize
-- Flackerfreie Darstellung durch Diff-Rendering
+- Drei Bereiche: übergeordneter Ordner, aktueller Ordner und Vorschau
+- Text- und Ordnervorschau; Binärdateien werden erkannt
+- Natürliche Sortierung (z. B. `file2` vor `file10`), Ordner zuerst
+- Dateigröße, Änderungsalter, Rechte und Typkennzeichnung
+- Mehrfachauswahl sowie Kopieren, Ausschneiden und Einfügen
+- Papierkorb über `gio trash` und endgültiges Löschen mit Bestätigung
+- Umbenennen sowie neue Dateien und Ordner anlegen
+- Live-Filter und Anzeige versteckter Dateien
+- Öffnen mit der Standardanwendung über `xdg-open`
+- Anpassung an die Terminalgröße und flackerarmes Diff-Rendering
 
-## Bauen und installieren
+## Voraussetzungen
+
+- Linux
+- Rust **1.87 oder neuer** (Edition 2024)
+- Ein ANSI-kompatibles Terminal; Truecolor wird empfohlen
+- `xdg-open` zum Öffnen von Dateien mit der Standardanwendung
+- `gio` für die Papierkorb-Funktion (unter Fedora Bestandteil des Pakets `glib2`)
+
+Lumen hat keine externen Rust-Crate-Abhängigkeiten. Die genannten Systemprogramme werden nur für die jeweiligen Integrationen benötigt.
+
+## Bauen und starten
 
 ```sh
-cargo build --release
-./target/release/lumen            # im aktuellen Ordner starten
-./target/release/lumen ~/Downloads
+git clone https://github.com/f-logging2030/lumen.git
+cd lumen
 
-cargo install --path .            # installiert nach ~/.cargo/bin
+cargo build --release
+./target/release/lumen
 ```
 
-Benötigt Rust ≥ 1.87. Der Papierkorb braucht `gio` (Fedora: Paket `glib2`, normalerweise vorinstalliert).
+Optional kann ein Startverzeichnis übergeben werden:
+
+```sh
+./target/release/lumen ~/Downloads
+```
+
+Lokale Installation:
+
+```sh
+cargo install --path .
+```
+
+## Entwicklung
+
+Vor einem Commit sollten Formatierung, Lints und Tests ausgeführt werden:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+```
+
+GitHub Actions führt diese Prüfungen bei Pushes auf `main` und bei Pull Requests automatisch aus.
 
 ## Tastenkürzel
 
 | Taste | Aktion |
 | --- | --- |
 | `↑` `↓` / `j` `k` | Auswählen |
-| `←` `h` `Backspace` | Ordner zurück |
-| `→` `l` `Enter` | Hineingehen / Datei öffnen |
+| `←` `h` `Backspace` | Zum übergeordneten Ordner |
+| `→` `l` `Enter` | Ordner öffnen / Datei starten |
 | `g` `G` / `Home` `End` | Anfang / Ende |
 | `PgUp` `PgDn` / `Ctrl-U` `Ctrl-D` | Seitenweise / halbe Seite |
-| `~` | Home-Ordner |
-| `.` | Versteckte Dateien |
-| `/` | Filtern (`Enter` übernehmen, `Esc` verwerfen) |
+| `~` | Home-Verzeichnis |
+| `.` | Versteckte Dateien ein-/ausblenden |
+| `/` | Live-Filter |
 | `R` `F5` | Neu laden |
-| `Space` | Markieren (und eine Zeile weiter) |
+| `Space` | Eintrag markieren |
 | `a` | Alle markieren / Markierung aufheben |
-| `y` `x` `p` | Kopieren · Ausschneiden · Einfügen |
+| `y` `x` `p` | Kopieren / Ausschneiden / Einfügen |
 | `d` `Delete` | In den Papierkorb |
-| `D` | Endgültig löschen |
+| `D` | Endgültig löschen (mit Bestätigung) |
 | `r` `F2` | Umbenennen |
-| `n` `N` | Neue Datei · Neuer Ordner |
-| `Esc` | Filter, dann Markierung, dann Zwischenablage aufheben |
+| `n` `N` | Neue Datei / neuer Ordner |
+| `Esc` | Filter, Markierung oder Zwischenablage aufheben |
 | `?` `F1` | Hilfe |
 | `q` `Ctrl-C` | Beenden |
 
-## Aufbau
+## Projektstruktur
 
-| Modul | Aufgabe |
+| Modul | Verantwortung |
 | --- | --- |
-| `term.rs` | Raw-Mode, Fenstergröße, Eingabe-Polling – **einziges Modul mit `unsafe`** |
-| `input.rs` | Parser für Tasten und Escape-Sequenzen |
-| `render.rs` | Zellenpuffer mit Diff-Ausgabe |
-| `width.rs` | Anzeigebreite von Zeichen (CJK, kombinierende Zeichen) |
-| `fs_ops.rs` | Verzeichnisse lesen, kopieren, verschieben, löschen |
-| `preview.rs` | Vorschau für Text und Ordner |
-| `app.rs` | Zustand und Tastenlogik, ohne jede Terminal-Ausgabe |
-| `ui.rs` | Zeichnet den Zustand in den Puffer |
-| `theme.rs` | Farben |
+| `term.rs` | Linux-Terminal, Raw-Mode, Fenstergröße und Eingabe |
+| `input.rs` | Tastatur- und Escape-Sequenz-Parser |
+| `render.rs` | Zellpuffer und differenzielle Ausgabe |
+| `width.rs` | Berechnung der Anzeigebreite |
+| `fs_ops.rs` | Dateisystemoperationen |
+| `preview.rs` | Datei- und Ordnervorschau |
+| `app.rs` | Anwendungszustand und Eingabelogik |
+| `ui.rs` | Darstellung der Oberfläche |
+| `theme.rs` | Farbschema |
 
-Qualitätsziele: `cargo clippy --all-targets -- -D warnings` ohne Befund, kein `unwrap()`,
-`unsafe` ist per Lint verboten und nur in `term.rs` ausdrücklich erlaubt, jeder `unsafe`-Aufruf ist begründet.
-Die Tests (`cargo test`) decken Parser, Rendering, Dateioperationen und die App-Logik ab.
+## Plattform- und Funktionsgrenzen
 
-## Bekannte Grenzen von v0.1
+- Lumen unterstützt derzeit ausschließlich Linux.
+- Die Unicode-Zeichenbreite wird mit einer eigenen, bewusst begrenzten Implementierung angenähert.
+- Dateien werden über `xdg-open` gestartet. Interaktive Terminalprogramme wie `vim` sind damit nicht als eingebettete Programme nutzbar.
+- Das Beenden stellt nicht automatisch das Arbeitsverzeichnis der aufrufenden Shell um.
 
-- Nur Linux (Struct-Layout von `termios` für x86, ARM und RISC-V).
-- Zeichenbreiten sind eine kleine eigene Näherung, keine vollständige Unicode-Tabelle.
-- Dateien werden per `xdg-open` losgelöst gestartet; Terminal-Programme (z. B. `vim`) öffnen so nicht.
-- Kein Wechsel des Shell-Verzeichnisses beim Beenden.
+## Sicherheit und Datenschutz
+
+Lumen arbeitet direkt mit dem Dateisystem des ausführenden Benutzers. Dateioperationen sollten daher mit Bedacht verwendet werden; endgültiges Löschen ist nicht rückgängig zu machen. Sicherheitslücken bitte verantwortungsvoll und nicht als öffentliches Issue mit ausnutzbaren Details melden – siehe [SECURITY.md](SECURITY.md).
+
+Bitte keine Zugangsdaten, privaten Schlüssel, persönlichen Konfigurationen oder lokalen Build-Artefakte committen. Die Repository-Ignore-Regeln schließen übliche lokale Geheimnisdateien aus; sie ersetzen jedoch keine Prüfung vor dem Push.
+
+## Lizenz
+
+Für dieses Repository ist derzeit keine Lizenzdatei hinterlegt. Bis eine Lizenz ergänzt wird, gelten die standardmäßigen urheberrechtlichen Beschränkungen; eine öffentliche GitHub-Sichtbarkeit bedeutet nicht automatisch, dass der Code frei weiterverwendet werden darf.
