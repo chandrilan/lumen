@@ -144,7 +144,6 @@ fn file_label(path: &Path) -> String {
     )
 }
 
-
 fn favorites_file() -> Option<PathBuf> {
     if let Some(config) = env::var_os("XDG_CONFIG_HOME") {
         Some(PathBuf::from(config).join("lumen/favorites"))
@@ -194,9 +193,13 @@ fn save_favorites(favorites: &HashSet<PathBuf>) -> io::Result<()> {
 
 fn is_text_file(path: &Path) -> bool {
     use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
     let mut sample = [0u8; 8192];
-    let Ok(read) = file.read(&mut sample) else { return false };
+    let Ok(read) = file.read(&mut sample) else {
+        return false;
+    };
     !sample[..read].contains(&0) && std::str::from_utf8(&sample[..read]).is_ok()
 }
 
@@ -539,7 +542,9 @@ impl App {
     }
 
     fn open_current(&mut self) -> Action {
-        let Some(entry) = self.current() else { return Action::Continue };
+        let Some(entry) = self.current() else {
+            return Action::Continue;
+        };
         let (path, is_dir, name) = (entry.path.clone(), entry.is_dir, entry.name.clone());
         if is_dir {
             self.change_dir(path, None);
@@ -591,7 +596,9 @@ impl App {
             Key::Home | Key::Char('g') => self.select(0),
             Key::End | Key::Char('G') => self.select(usize::MAX),
             Key::Left | Key::Char('h') | Key::Backspace => self.go_up(),
-            Key::Right | Key::Char('l') => { self.open_current(); }
+            Key::Right | Key::Char('l') => {
+                self.open_current();
+            }
             Key::Enter => return self.open_current(),
             Key::Char('~') => self.go_home(),
             Key::Char('f') => self.toggle_favorite(),
