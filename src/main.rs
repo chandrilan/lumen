@@ -20,7 +20,6 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use app::{Action, App};
-use input::Parser;
 use render::Screen;
 use term::Terminal;
 
@@ -77,8 +76,6 @@ fn parse_args() -> io::Result<Cli> {
 fn event_loop(term: &Terminal, app: &mut App) -> io::Result<()> {
     let (mut width, mut height) = term.size()?;
     let mut screen = Screen::new(width, height, ui::BASE_STYLE);
-    let mut parser = Parser::default();
-    let mut buf = [0u8; 256];
     let mut dirty = true;
 
     loop {
@@ -98,19 +95,12 @@ fn event_loop(term: &Terminal, app: &mut App) -> io::Result<()> {
             dirty = false;
         }
 
-        let ready = term.poll_input(POLL_MS)?;
-        if ready {
-            let read = term.read(&mut buf)?;
-            if read == 0 {
-                return Ok(());
-            }
-            parser.feed(buf.get(..read).unwrap_or_default());
-        }
-        // Nach einer Pause werden unvollständige Sequenzen aufgelöst (einzelnes ESC).
-        while let Some(key) = parser.next_key(!ready) {
-            dirty = true;
-            if app.handle_key(key) == Action::Quit {
-                return Ok(());
+        if term.poll_input(POLL_MS)? {
+            if let Some(key) = term.read_key()? {
+                dirty = true;
+                if app.handle_key(key) == Action::Quit {
+                    return Ok(());
+                }
             }
         }
     }
