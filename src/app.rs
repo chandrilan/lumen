@@ -410,17 +410,13 @@ impl App {
             .iter_mut()
             .filter(|entry| entry.is_dir && !entry.is_symlink)
         {
-            let stats = self
-                .stats_cache
-                .get(&entry.path)
-                .copied()
-                .or_else(|| {
-                    let result = fs_ops::directory_stats(&entry.path).ok();
-                    if let Some(value) = result {
-                        self.stats_cache.insert(entry.path.clone(), value);
-                    }
-                    result
-                });
+            let stats = self.stats_cache.get(&entry.path).copied().or_else(|| {
+                let result = fs_ops::directory_stats(&entry.path).ok();
+                if let Some(value) = result {
+                    self.stats_cache.insert(entry.path.clone(), value);
+                }
+                result
+            });
             if let Some((bytes, count)) = stats {
                 entry.size = bytes;
                 entry.directory_items = Some(count);
@@ -1470,7 +1466,10 @@ mod tests {
         assert!(app.stats_enabled);
         assert_eq!(names(&app), ["large", "small"]);
         assert_eq!(app.entry_at(0).map(|entry| entry.size), Some(10));
-        fs::write(tmp.path().join("large/new.txt"), "changed after first calculation")?;
+        fs::write(
+            tmp.path().join("large/new.txt"),
+            "changed after first calculation",
+        )?;
         app.reload(None);
         assert_eq!(app.entry_at(0).map(|entry| entry.size), Some(10));
         Ok(())
