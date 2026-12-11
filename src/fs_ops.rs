@@ -555,7 +555,20 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
 
 /// Entpackt ein Archiv in das Ziel, ohne vorhandene Dateien zu überschreiben.
 pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
-    match extract_archive_local(path, destination) {
+    let kind = archive_kind(path)
+        .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
+    if let Err(error) = File::open(path) {
+        if error.kind() == ErrorKind::PermissionDenied && admin_session_active() {
+            return helper_unit("extract", &[path.as_os_str(), destination.as_os_str()]);
+        }
+        return Err(error);
+    }
+
+    // Vor dem Aufruf externer Entpacker alle sichtbaren Archivpfade prüfen.
+    // Sicherheitsfehler werden niemals durch einen Root-Retry übergangen.
+    list_archive(path)?;
+    validate_archive_types(path, kind)?;
+    match extract_archive_contents(path, destination, kind) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             helper_unit("extract", &[path.as_os_str(), destination.as_os_str()])
         }
@@ -563,14 +576,11 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-fn extract_archive_local(path: &Path, destination: &Path) -> io::Result<()> {
-    // Vor dem Aufruf externer Entpacker alle sichtbaren Archivpfade prüfen.
-    // So werden Zip-Slip- und TAR-Path-Traversal-Einträge bereits beim
-    // Vorab-Listing abgewiesen, bevor Dateien geschrieben werden.
-    list_archive(path)?;
-    let kind = archive_kind(path)
-        .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
-    validate_archive_types(path, kind)?;
+fn extract_archive_contents(
+    path: &Path,
+    destination: &Path,
+    kind: ArchiveKind,
+) -> io::Result<()> {
     let output = match kind {
         ArchiveKind::Tar => Command::new("tar")
             .arg("--extract")
@@ -591,12 +601,16 @@ fn extract_archive_local(path: &Path, destination: &Path) -> io::Result<()> {
     if output.status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .next()
-                .unwrap_or("Archiv konnte nicht entpackt werden"),
-        ))
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if message.to_ascii_lowercase().contains("permission denied") {
+            Err(io::Error::new(ErrorKind::PermissionDenied, message))
+        } else {
+            Err(io::Error::other(if message.is_empty() {
+                "Archiv konnte nicht entpackt werden".to_owned()
+            } else {
+                message
+            }))
+        }
     }
 }
 
