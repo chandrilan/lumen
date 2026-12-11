@@ -879,6 +879,23 @@ pub fn open_detached(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn archive_member_rejects_traversal_and_absolute_paths() {
+        for unsafe_path in ["../outside", "nested/../../outside", "/etc/passwd"] {
+            let error = super::validate_archive_member(std::path::Path::new(unsafe_path))
+                .expect_err("unsicherer Archivpfad muss abgewiesen werden");
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+    }
+
+    #[test]
+    fn archive_member_accepts_normal_relative_paths() {
+        for safe_path in ["file.txt", "nested/file.txt", "./nested/file.txt"] {
+            super::validate_archive_member(std::path::Path::new(safe_path))
+                .expect("normaler relativer Pfad muss erlaubt sein");
+        }
+    }
+
     use super::*;
     use crate::testutil::TempDir;
     use std::time::Duration;
