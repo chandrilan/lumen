@@ -13,17 +13,17 @@ use std::process::{Command, Output, Stdio};
 use std::str::Chars;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 static ADMIN_SESSION: AtomicBool = AtomicBool::new(false);
 
 /// Wird nach erfolgreicher sudo-Authentifizierung für diese Prozesssitzung aktiviert.
 pub fn set_admin_session(enabled: bool) {
-    ADMIN_SESSION.store(enabled, Ordering::Release);
+    ADMIN_SESSION.store(enabled, AtomicOrdering::Release);
 }
 
 fn admin_session_active() -> bool {
-    ADMIN_SESSION.load(Ordering::Acquire)
+    ADMIN_SESSION.load(AtomicOrdering::Acquire)
 }
 
 fn helper_output(operation: &str, args: &[&OsStr]) -> io::Result<Output> {
