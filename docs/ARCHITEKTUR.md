@@ -34,7 +34,7 @@ Crossterm events
 | \`main.rs\` | CLI, Event-Schleife, Größenänderungen und Programmlebenszyklus |
 | \`term.rs\` | Raw-Mode, Alternate Screen, Crossterm-Ereignisse und Wiederherstellung |
 | \`input.rs\` | Kleine terminalunabhängige Tastendarstellung |
-| \`app.rs\` | Zustandsautomat, Navigation, Auswahl und Aktionen |
+| \`app.rs\` | Zustandsautomat, Navigation (einschließlich Pfadsprung), Auswahl und Aktionen |
 | \`fs_ops.rs\` | Verzeichnisauflistung, Sortierung und Dateioperationen |
 | \`preview.rs\` | Begrenzte Datei- und Ordnervorschau |
 | \`ui.rs\` | Layout und Zeichnen der Oberflächenbereiche |
