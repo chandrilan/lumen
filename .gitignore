@@ -1,11 +1,24 @@
-
 # Rust build artifacts
 /target/
 
-# IDEs
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials.json
+
+# Local editor / IDE state
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
 
-# OS
+# OS metadata
 .DS_Store
 Thumbs.db
