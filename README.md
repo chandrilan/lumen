@@ -22,7 +22,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - **Schneller Überblick:** Ordner zuerst, umschaltbare Sortierung nach Name, Größe oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status.
 - **Vorschau ohne Überraschungen:** Ordnerinhalt und Textanfang; Binärdateien und leere Dateien werden erkannt. Die Vorschau ist auf begrenzte Datenmengen beschränkt und öffnet keine FIFOs oder Gerätedateien.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
-- **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Eine rekursive Volltextsuche ist noch nicht enthalten.
+- **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
 - **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
 - **Schlank:** Rust-Binary, keine Runtime, keine Netzwerkverbindung und kein Hintergrunddienst.
 
