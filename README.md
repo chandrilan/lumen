@@ -54,7 +54,8 @@ cargo install --path .
 Vor einem Commit sollten Lizenz-/Advisory-Prüfung, Formatierung, Lints und Tests ausgeführt werden:
 
 ```sh
-cargo deny check\ncargo fmt --all -- --check
+cargo deny check
+cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
 ```
@@ -91,7 +92,6 @@ GitHub Actions führt diese Prüfungen bei Pushes auf `main` und bei Pull Reques
 | --- | --- |
 | `term.rs` | Terminalsteuerung und Ereignisse über Crossterm |
 | `input.rs` | Backend-unabhängiges Tastenmodell |
-| `input.rs` | Tastatur- und Escape-Sequenz-Parser |
 | `render.rs` | Zellpuffer und differenzielle Ausgabe |
 | `width.rs` | Unicode-Zellbreiten über `unicode-width` |
 | `fs_ops.rs` | Dateisystemoperationen |
