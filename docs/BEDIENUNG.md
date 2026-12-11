@@ -36,7 +36,7 @@ Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgeh
 - \`.\` schaltet versteckte Einträge (Dateinamen mit führendem Punkt) um.
 - \`R\` oder \`F5\` liest den Ordner neu ein, wenn andere Programme Dateien geändert haben.
 
-Der Filter sucht ohne Beachtung der Groß-/Kleinschreibung im angezeigten Namen. Er ist kein rekursiver Volltext- oder Dateiinhaltsindex.
+Der Filter sucht ohne Beachtung der Groß-/Kleinschreibung im angezeigten Namen. Er ist kein rekursiver Volltext- oder Dateiinhaltsindex. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`; die Sortierung gilt für die aktuelle Sitzung.
 
 Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Home-Verzeichnis expandiert. Bei Eingabe eines Dateipfads öffnet Lumen den Elternordner und wählt die Datei aus.
 
@@ -79,7 +79,7 @@ Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vors
 ## Praktische Hinweise
 
 - Mit \`lumen /pfad/zum/ordner\` direkt am gewünschten Ort starten.
-- Für große Verzeichnisse ist der interne Filter schneller als manuelles Scrollen.
+- Für große Verzeichnisse ist der interne Filter schneller als manuelles Scrollen. `s` wechselt zwischen Name, Dateigröße (absteigend) und Änderungszeit (neueste zuerst).
 - Bei externen Änderungen \`F5\` verwenden.
 - Für wichtige Daten den Papierkorb statt des endgültigen Löschens bevorzugen.
 - Dateisystemoperationen laufen mit deinen normalen Benutzerrechten. Lumen benötigt kein \`sudo\`.
