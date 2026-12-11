@@ -434,7 +434,9 @@ impl App {
             Ok(entries) => {
                 self.cwd = path;
                 self.content_search = None;
-                if let Some(tab) = self.tabs.get_mut(self.active_tab) { *tab = self.cwd.clone(); }
+                if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                    *tab = self.cwd.clone();
+                }
                 self.all = entries;
                 self.filter.clear();
                 self.selected = 0;
@@ -526,7 +528,9 @@ impl App {
                 self.filter.clear();
                 self.content_search = Some(query.to_owned());
                 self.rebuild_view(None);
-                self.info(format!("{count} Treffer in Dateien für „{query}“ (Ctrl-F für neue Suche, Esc zurück)"));
+                self.info(format!(
+                    "{count} Treffer in Dateien für „{query}“ (Ctrl-F für neue Suche, Esc zurück)"
+                ));
             }
             Err(error) => self.fail(format!("Inhaltssuche: {}", fs_ops::describe(&error))),
         }
