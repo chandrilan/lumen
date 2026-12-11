@@ -143,6 +143,7 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
         "copy" => copy_path(path(0)?, path(1)?),
         "move" => move_path(path(0)?, path(1)?),
         "remove" => remove_path(path(0)?),
+        "trash" => trash(path(0)?),
         "extract" => extract_archive(path(0)?, path(1)?),
         "archive-create" => {
             let destination = path(0)?;
@@ -302,7 +303,15 @@ fn path_name(path: &Path) -> String {
 
 /// Liest ein Verzeichnis: Ordner zuerst, dann natürlich sortiert (`a2` vor `a10`).
 pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
-    read_dir_impl(path, show_hidden, false)
+    match read_dir_impl(path, show_hidden, false) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let hidden = OsStr::new(if show_hidden { "1" } else { "0" });
+            let stats = OsStr::new("0");
+            let output = helper_output("list", &[path.as_os_str(), hidden, stats])?;
+            Ok(decode_entries(&output.stdout))
+        }
+        result => result,
+    }
 }
 
 /// Unterstützte Archivfamilien.
@@ -436,6 +445,15 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
 
 /// Entpackt ein Archiv in das Ziel, ohne vorhandene Dateien zu überschreiben.
 pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
+    match extract_archive_local(path, destination) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            helper_unit("extract", &[path.as_os_str(), destination.as_os_str()])
+        }
+        result => result,
+    }
+}
+
+fn extract_archive_local(path: &Path, destination: &Path) -> io::Result<()> {
     // Vor dem Aufruf externer Entpacker alle sichtbaren Archivpfade prüfen.
     // So werden Zip-Slip- und TAR-Path-Traversal-Einträge bereits beim
     // Vorab-Listing abgewiesen, bevor Dateien geschrieben werden.
@@ -477,6 +495,21 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
 /// Das Archiv wird zunächst in einem temporären Verzeichnis auf demselben
 /// Dateisystem erstellt und anschließend ohne Überschreiben veröffentlicht.
 pub fn create_archive(
+    destination: &Path,
+    source_dir: &Path,
+    sources: &[PathBuf],
+) -> io::Result<()> {
+    match create_archive_local(destination, source_dir, sources) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let mut args = vec![destination.as_os_str(), source_dir.as_os_str()];
+            args.extend(sources.iter().map(|source| source.as_os_str()));
+            helper_unit("archive-create", &args)
+        }
+        result => result,
+    }
+}
+
+fn create_archive_local(
     destination: &Path,
     source_dir: &Path,
     sources: &[PathBuf],
@@ -575,6 +608,17 @@ pub fn create_archive(
 /// Vorhandene Archivpfade werden nicht überschrieben. Änderungen werden in einer
 /// temporären Kopie vorbereitet und erst nach erfolgreichem Abschluss atomar ersetzt.
 pub fn add_to_archive(archive: &Path, source_dir: &Path, sources: &[PathBuf]) -> io::Result<()> {
+    match add_to_archive_local(archive, source_dir, sources) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let mut args = vec![archive.as_os_str(), source_dir.as_os_str()];
+            args.extend(sources.iter().map(|source| source.as_os_str()));
+            helper_unit("archive-add", &args)
+        }
+        result => result,
+    }
+}
+
+fn add_to_archive_local(archive: &Path, source_dir: &Path, sources: &[PathBuf]) -> io::Result<()> {
     if sources.is_empty() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -675,7 +719,15 @@ pub fn add_to_archive(archive: &Path, source_dir: &Path, sources: &[PathBuf]) ->
 
 /// Liest ein Verzeichnis und berechnet zusätzlich rekursive Statistiken echter Ordner.
 pub fn read_dir_with_stats(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
-    read_dir_impl(path, show_hidden, true)
+    match read_dir_impl(path, show_hidden, true) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let hidden = OsStr::new(if show_hidden { "1" } else { "0" });
+            let stats = OsStr::new("1");
+            let output = helper_output("list", &[path.as_os_str(), hidden, stats])?;
+            Ok(decode_entries(&output.stdout))
+        }
+        result => result,
+    }
 }
 
 fn read_dir_impl(
@@ -847,15 +899,21 @@ pub fn exists(path: &Path) -> bool {
 }
 
 pub fn create_file(path: &Path) -> io::Result<()> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map(drop)
+    match OpenOptions::new().write(true).create_new(true).open(path).map(drop) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            helper_unit("create-file", &[path.as_os_str()])
+        }
+        result => result,
+    }
 }
 
 pub fn create_dir(path: &Path) -> io::Result<()> {
-    fs::create_dir(path)
+    match fs::create_dir(path) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            helper_unit("create-dir", &[path.as_os_str()])
+        }
+        result => result,
+    }
 }
 
 /// Benennt atomar um, ohne ein bestehendes Ziel zu überschreiben.
@@ -864,14 +922,18 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
 /// Existenzprüfung und Rename. Auch ein konkurrierender Prozess kann das Ziel
 /// dadurch nicht unbemerkt ersetzen.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    rustix::fs::renameat_with(
+    match rustix::fs::renameat_with(
         rustix::fs::CWD,
         from,
         rustix::fs::CWD,
         to,
         rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(io::Error::from)
+    ).map_err(io::Error::from) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            helper_unit("rename", &[from.as_os_str(), to.as_os_str()])
+        }
+        result => result,
+    }
 }
 
 /// Freier Zielpfad in `dir`: bei Namenskonflikt `name (copy)`, `name (copy 2)` …
@@ -910,6 +972,15 @@ pub fn unique_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
 /// einem temporären Verzeichnis neben dem Ziel aufgebaut und erst nach
 /// erfolgreichem Abschluss atomar und ohne Überschreiben veröffentlicht.
 pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
+    match copy_path_local(src, dest) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            helper_unit("copy", &[src.as_os_str(), dest.as_os_str()])
+        }
+        result => result,
+    }
+}
+
+fn copy_path_local(src: &Path, dest: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     let kind = meta.file_type();
     let parent = dest
@@ -999,6 +1070,15 @@ fn cleanup_partial(path: &Path) {
 
 /// Verschiebt; über Dateisystemgrenzen hinweg durch sicheres Kopieren und Löschen.
 pub fn move_path(src: &Path, dest: &Path) -> io::Result<()> {
+    match move_path_local(src, dest) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            helper_unit("move", &[src.as_os_str(), dest.as_os_str()])
+        }
+        result => result,
+    }
+}
+
+fn move_path_local(src: &Path, dest: &Path) -> io::Result<()> {
     match rename(src, dest) {
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {
             copy_path(src, dest)?;
@@ -1010,6 +1090,15 @@ pub fn move_path(src: &Path, dest: &Path) -> io::Result<()> {
 
 /// Löscht endgültig (Ordner rekursiv, Symlinks ohne ihr Ziel).
 pub fn remove_path(path: &Path) -> io::Result<()> {
+    match remove_path_local(path) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            helper_unit("remove", &[path.as_os_str()])
+        }
+        result => result,
+    }
+}
+
+fn remove_path_local(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
         fs::remove_dir_all(path)
     } else {
