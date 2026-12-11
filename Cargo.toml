@@ -5,6 +5,11 @@ edition = "2024"
 rust-version = "1.87"
 license = "GPL-3.0-or-later"
 description = "Moderner Terminal-Dateimanager für Linux"
+repository = "https://github.com/f-logging2030/lumen"
+homepage = "https://github.com/f-logging2030/lumen"
+readme = "README.md"
+keywords = ["terminal", "file-manager", "tui", "linux"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 crossterm = "0.29"
