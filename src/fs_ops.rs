@@ -1,6 +1,7 @@
 //! Dateisystem: Verzeichnisse lesen, sortieren, kopieren, verschieben, löschen.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
@@ -443,6 +444,7 @@ fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
         )
     })?;
     let mut entries = Vec::new();
+    let mut seen = HashSet::new();
     for line in listing.lines() {
         if line.chars().any(char::is_control) {
             return Err(io::Error::new(
@@ -451,6 +453,12 @@ fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
             ));
         }
         validate_archive_member(Path::new(line))?;
+        if !seen.insert(line.trim_end_matches('/').to_owned()) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("doppelter Archivpfad: {line}"),
+            ));
+        }
         entries.push(line.to_owned());
     }
     Ok(entries)
@@ -494,6 +502,7 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
     }
     let listing = std::str::from_utf8(&output.stdout)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "ungültige Archiv-Metadaten"))?;
+    let (mut entries, mut expanded_bytes) = (0usize, 0u64);
     for line in listing.lines() {
         let Some(kind) = line.as_bytes().first().copied() else {
             continue;
@@ -501,11 +510,32 @@ fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
         // TAR und zipinfo beginnen Eintragszeilen mit dem Dateityp bzw.
         // den Unix-Rechten. Reguläre Dateien beginnen mit '-' und Ordner
         // mit 'd'. Andere Typen werden bewusst nicht extrahiert.
-        if line.len() >= 10 && matches!(kind, b'l' | b'h' | b'b' | b'c' | b'p' | b's') {
+        if line.len() < 10 {
+            continue;
+        }
+        if matches!(kind, b'l' | b'h' | b'b' | b'c' | b'p' | b's') {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
                 "Archiv enthält Symlinks, Hardlinks oder Spezialdateien",
             ));
+        }
+        if matches!(kind, b'-' | b'd') {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let size_field = match kind {
+                ArchiveKind::Tar => fields.get(2),
+                ArchiveKind::Zip => fields.get(4),
+            };
+            let size = size_field
+                .and_then(|field| field.parse::<u64>().ok())
+                .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "ungültige Archivgröße"))?;
+            entries = entries.saturating_add(1);
+            expanded_bytes = expanded_bytes.saturating_add(size);
+            if entries > 100_000 || expanded_bytes > 2 * 1024 * 1024 * 1024 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "Archiv überschreitet das Sicherheitslimit (100.000 Einträge oder 2 GiB entpackte Daten)",
+                ));
+            }
         }
     }
     Ok(())
