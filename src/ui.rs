@@ -627,10 +627,10 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
 }
 
 fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 26] = [
+    const LINES: [(&str, &str); 27] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
-        ("→ l  Enter", "Ordner öffnen / Text mit nano bearbeiten"),
+        ("→ l  Enter", "Ordner / Archiv öffnen, Text mit nano bearbeiten"),
         ("g G  Home End", "Anfang / Ende"),
         ("PgUp PgDn", "Seitenweise"),
         ("~  :", "Home-Ordner / Pfad direkt öffnen"),
@@ -653,6 +653,7 @@ fn draw_help(buf: &mut Buffer) {
         ("?  F1", "Diese Hilfe"),
         ("q  Ctrl-C", "Beenden"),
         ("Archive", ""),
+        ("Enter", "Archiv virtuell öffnen (schreibgeschützt)"),
         ("e", "Archiv entpacken (ohne Überschreiben)"),
         ("z", "Auswahl als TAR/ZIP archivieren"),
         ("A", "Markierte Einträge zum markierten Archiv hinzufügen"),
