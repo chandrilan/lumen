@@ -79,7 +79,7 @@ Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vors
 ## Praktische Hinweise
 
 - Mit \`lumen /pfad/zum/ordner\` direkt am gewünschten Ort starten.
-- Für große Verzeichnisse ist der interne Filter schneller als manuelles Scrollen. `s` wechselt zwischen Name, Dateigröße (absteigend) und Änderungszeit (neueste zuerst).
+- Für große Verzeichnisse ist der interne Filter schneller als manuelles Scrollen. `s` wechselt zwischen Name, Größe (absteigend; bei Ordnern rekursiv berechnet) und Änderungszeit (neueste zuerst).
 - Bei externen Änderungen \`F5\` verwenden.
 - Für wichtige Daten den Papierkorb statt des endgültigen Löschens bevorzugen.
 - Dateisystemoperationen laufen mit deinen normalen Benutzerrechten. Lumen benötigt kein \`sudo\`.
