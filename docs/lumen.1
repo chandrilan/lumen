@@ -63,6 +63,9 @@ Start a live name filter.
 .B Ctrl-F
 Search recursively in file contents using ripgrep (optional dependency).
 .TP
+.B Enter
+Open text files in nano; other files use the desktop default application. Protected text files request sudo authentication.
+.TP
 .B .
 Toggle hidden entries.
 .TP
@@ -76,6 +79,10 @@ Show help.
 Quit.
 .SH DEPENDENCIES
 Linux, an interactive ANSI-compatible terminal, and Rust 1.87+ when building from source. The optional
+.B nano
+command edits text files; the optional
+.B ripgrep (rg)
+command enables recursive content search. The optional
 .B xdg-open
 command opens files with their desktop default application. The optional
 .B gio
