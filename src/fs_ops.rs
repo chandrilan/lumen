@@ -133,10 +133,7 @@ fn decode_entries(output: &[u8]) -> Vec<Entry> {
 
 /// Überträgt neu erzeugte Objekte vom sudo-Prozess zurück an den aufrufenden Benutzer.
 fn chown_to_invoker(path: &Path, recursive: bool) -> io::Result<()> {
-    let (Some(uid), Some(gid)) = (
-        std::env::var_os("SUDO_UID"),
-        std::env::var_os("SUDO_GID"),
-    ) else {
+    let (Some(uid), Some(gid)) = (std::env::var_os("SUDO_UID"), std::env::var_os("SUDO_GID")) else {
         return Ok(());
     };
     let owner = format!("{}:{}", uid.to_string_lossy(), gid.to_string_lossy());
@@ -148,7 +145,9 @@ fn chown_to_invoker(path: &Path, recursive: bool) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other("Eigentümer der neuen Datei konnte nicht gesetzt werden"))
+        Err(io::Error::other(
+            "Eigentümer der neuen Datei konnte nicht gesetzt werden",
+        ))
     }
 }
 
