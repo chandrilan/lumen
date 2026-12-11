@@ -1397,9 +1397,7 @@ mod tests {
     #[test]
     fn privileged_listing_protocol_preserves_non_utf8_paths() {
         let path = b"/tmp/lumen-invalid-\xff";
-        let fields: [&[u8]; 9] = [
-            path, b"0", b"0", b"0", b"0", b"42", b"", b"", b"33188",
-        ];
+        let fields: [&[u8]; 9] = [path, b"0", b"0", b"0", b"0", b"42", b"", b"", b"33188"];
         let mut payload = Vec::new();
         for field in fields {
             payload.extend_from_slice(field);
