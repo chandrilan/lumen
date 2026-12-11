@@ -440,7 +440,7 @@ fn path_name(path: &Path) -> String {
 /// Liest ein Verzeichnis: Ordner zuerst, dann natürlich sortiert (`a2` vor `a10`).
 pub fn read_dir(path: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
     match read_dir_impl(path, show_hidden, false) {
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
             let hidden = OsStr::new(if show_hidden { "1" } else { "0" });
             let stats = OsStr::new("0");
             let output = helper_output("list", &[path.as_os_str(), hidden, stats])?;
