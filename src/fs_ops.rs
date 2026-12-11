@@ -1511,7 +1511,10 @@ fn ensure_real_directory(path: &Path) -> io::Result<()> {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
         Ok(_) => Err(io::Error::new(
             ErrorKind::PermissionDenied,
-            format!("Papierkorb-Pfad ist kein echtes Verzeichnis: {}", path.display()),
+            format!(
+                "Papierkorb-Pfad ist kein echtes Verzeichnis: {}",
+                path.display()
+            ),
         )),
         Err(error) if error.kind() == ErrorKind::NotFound => fs::create_dir(path),
         Err(error) => Err(error),
@@ -1576,11 +1579,11 @@ fn trash_as_invoker(path: &Path, data_home: &Path) -> io::Result<()> {
         })
         .ok_or_else(|| io::Error::other("Kein freier Name im Papierkorb verfügbar"))?;
 
-    let date = Command::new("date")
-        .arg("+%Y-%m-%dT%H:%M:%S")
-        .output()?;
+    let date = Command::new("date").arg("+%Y-%m-%dT%H:%M:%S").output()?;
     if !date.status.success() {
-        return Err(io::Error::other("Datum für Papierkorb-Metadaten konnte nicht ermittelt werden"));
+        return Err(io::Error::other(
+            "Datum für Papierkorb-Metadaten konnte nicht ermittelt werden",
+        ));
     }
     let date = String::from_utf8_lossy(&date.stdout).trim().to_owned();
     let contents = format!(
@@ -1597,9 +1600,16 @@ fn trash_as_invoker(path: &Path, data_home: &Path) -> io::Result<()> {
         name.push(attempt.to_string());
         name.push(".tmp");
         let temp_path = info.join(name);
-        match OpenOptions::new().write(true).create_new(true).open(&temp_path) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
             Ok(mut file) => {
-                if let Err(error) = file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()) {
+                if let Err(error) = file
+                    .write_all(contents.as_bytes())
+                    .and_then(|()| file.sync_all())
+                {
                     let _ = fs::remove_file(&temp_path);
                     return Err(error);
                 }
@@ -1610,7 +1620,9 @@ fn trash_as_invoker(path: &Path, data_home: &Path) -> io::Result<()> {
             Err(error) => return Err(error),
         }
     }
-    let temp_info = temp_info.ok_or_else(|| io::Error::other("Temporäre Papierkorb-Metadaten konnten nicht angelegt werden"))?;
+    let temp_info = temp_info.ok_or_else(|| {
+        io::Error::other("Temporäre Papierkorb-Metadaten konnten nicht angelegt werden")
+    })?;
 
     if let Err(error) = move_path(&original, &target) {
         let _ = fs::remove_file(&temp_info);
@@ -1661,13 +1673,14 @@ fn trash_local(path: &Path) -> io::Result<()> {
     Err(io::Error::other(reason.to_owned()))
 }
 
+fn is_permission_failure(error: &io::Error) -> bool {
+    let message = error.to_string().to_ascii_lowercase();
+    message.contains("permission denied") || message.contains("operation not permitted")
+}
+
 pub fn trash(path: &Path) -> io::Result<()> {
     match trash_local(path) {
-        Err(error)
-            if admin_session_active()
-                && (error.to_string().to_ascii_lowercase().contains("permission denied")
-                    || error.to_string().to_ascii_lowercase().contains("operation not permitted")) =>
-        {
+        Err(error) if admin_session_active() && is_permission_failure(&error) => {
             let data_home = user_data_home()?;
             ensure_trash_directories(&data_home)?;
             helper_unit("trash", &[path.as_os_str(), data_home.as_os_str()])
