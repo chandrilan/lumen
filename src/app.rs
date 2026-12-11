@@ -15,6 +15,7 @@ pub enum Action {
     Continue,
     Edit(PathBuf),
     EditAsRoot(PathBuf),
+    Authenticate,
     Quit,
 }
 
@@ -716,6 +717,7 @@ impl App {
         let half = (self.rows / 2).max(1).cast_signed();
         match key {
             Key::Char('q') | Key::Ctrl('c') => return Action::Quit,
+            Key::Char('!') => return Action::Authenticate,
             Key::Up | Key::Char('k') => self.move_selection(-1),
             Key::Down | Key::Char('j') => self.move_selection(1),
             Key::PageUp => self.move_selection(-page),
