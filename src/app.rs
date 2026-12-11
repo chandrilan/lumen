@@ -207,7 +207,13 @@ fn is_text_file(path: &Path) -> bool {
     let Ok(read) = file.read(&mut sample) else {
         return false;
     };
-    !sample[..read].contains(&0) && std::str::from_utf8(&sample[..read]).is_ok()
+    !sample[..read].contains(&0)
+        && std::str::from_utf8(&sample[..read])
+            .is_ok_and(|_| true)
+        || (!sample[..read].contains(&0)
+            && std::str::from_utf8(&sample[..read])
+                .err()
+                .is_some_and(|error| error.error_len().is_none()))
 }
 
 /// „1 Eintrag“ / „n Einträge“.
