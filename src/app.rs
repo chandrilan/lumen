@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::fs_ops::{self, ArchiveDir, Entry, Progress, RenameStep, TrashedItem};
+use crate::fs_ops::{self, ArchiveDir, Entry, NameHits, Progress, RenameStep, TrashedItem};
 use crate::input::Key;
 use crate::preview::Preview;
 use crate::width::truncate;
@@ -29,6 +29,20 @@ pub enum Action {
     Quit,
 }
 
+/// Wonach eine rekursive Suche sucht.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKind {
+    Content,
+    Names,
+}
+
+/// Die Suche, deren Trefferliste gerade angezeigt wird.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search {
+    pub kind: SearchKind,
+    pub query: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
     Rename(PathBuf),
@@ -36,7 +50,7 @@ pub enum InputKind {
     NewDir,
     Filter,
     GoTo,
-    ContentSearch,
+    Search(SearchKind),
     /// Die zu archivierenden Einträge stehen beim Öffnen der Eingabe fest.
     ArchiveCreate(Vec<PathBuf>),
     Permissions(PathBuf),
@@ -143,7 +157,7 @@ const MAX_MOUNTS: usize = 4;
 /// Umfang der Undo-Historie.
 const MAX_UNDO: usize = 20;
 /// Anzahl der Hilfezeilen.
-pub const HELP_ROWS: usize = 32;
+pub const HELP_ROWS: usize = 33;
 /// Zeilen, um die `J`/`K` die Vorschau verschieben.
 const PREVIEW_STEP: usize = 5;
 
@@ -311,9 +325,9 @@ enum Outcome {
     },
     Search {
         root: PathBuf,
-        query: String,
+        search: Search,
         keep: Option<String>,
-        result: io::Result<Vec<Entry>>,
+        result: io::Result<NameHits>,
     },
     /// Der Hintergrund-Thread endete ohne Ergebnis.
     Crashed,
@@ -560,7 +574,7 @@ pub struct App {
     stats_worker: Option<StatsWorker>,
     pub tabs: Vec<PathBuf>,
     pub active_tab: usize,
-    pub content_search: Option<String>,
+    pub search: Option<Search>,
     pub clipboard: Option<Clipboard>,
     pub mode: Mode,
     pub message: Option<Message>,
@@ -571,7 +585,7 @@ pub struct App {
     preview_worker: Option<PreviewWorker>,
     /// Laufende Operation, die Dateien verändert.
     background: Option<Task>,
-    /// Laufende lesende Aufgabe: Inhaltssuche oder Öffnen eines Archivs.
+    /// Laufende lesende Aufgabe: Suche oder Öffnen eines Archivs.
     lookup: Option<Task>,
     undo: Vec<UndoEntry>,
     bulk_rename: Option<BulkRename>,
@@ -713,7 +727,7 @@ impl App {
             stats_worker: None,
             tabs: vec![cwd.clone()],
             active_tab: 0,
-            content_search: None,
+            search: None,
             clipboard: None,
             mode: Mode::Normal,
             message: None,
@@ -1169,7 +1183,7 @@ impl App {
             Ok(entries) => {
                 self.cwd = path;
                 self.watch_stamp = stamp_of(&self.cwd);
-                self.content_search = None;
+                self.search = None;
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     tab.clone_from(&self.cwd);
                 }
@@ -1204,9 +1218,9 @@ impl App {
     /// Liest den aktuellen Ordner neu ein; `select` oder sonst die bisherige Auswahl bleibt markiert.
     fn reload(&mut self, select: Option<String>) {
         let keep = select.or_else(|| self.current_name());
-        if let Some(query) = self.content_search.clone() {
+        if let Some(search) = self.search.clone() {
             if self.lookup.is_none() {
-                self.start_search(query, keep);
+                self.start_search(search, keep);
             }
             return;
         }
@@ -1303,30 +1317,61 @@ impl App {
         }
     }
 
-    fn start_search(&mut self, query: String, keep: Option<String>) {
-        if query.trim().is_empty() {
+    fn start_search(&mut self, search: Search, keep: Option<String>) {
+        if search.query.trim().is_empty() {
             return self.fail("Bitte einen Suchbegriff eingeben");
         }
         let root = self.cwd.clone();
-        self.start_lookup("Inhaltssuche", move |reporter| Outcome::Search {
-            result: fs_ops::search_content(&root, &query, &reporter.progress),
+        let label = match search.kind {
+            SearchKind::Content => "Inhaltssuche",
+            SearchKind::Names => "Namenssuche",
+        };
+        self.start_lookup(label, move |reporter| Outcome::Search {
+            result: match search.kind {
+                SearchKind::Content => {
+                    fs_ops::search_content(&root, &search.query, &reporter.progress).map(
+                        |entries| NameHits {
+                            entries,
+                            ..NameHits::default()
+                        },
+                    )
+                }
+                SearchKind::Names => fs_ops::search_names(&root, &search.query, &reporter.progress),
+            },
             root,
-            query,
+            search,
             keep,
         });
     }
 
-    fn finish_search(&mut self, query: String, keep: Option<String>, entries: Vec<Entry>) {
-        let count = entries.len();
-        self.stats_worker = None;
-        self.all = entries;
-        if self.content_search.as_ref() != Some(&query) {
+    fn finish_search(&mut self, search: Search, keep: Option<String>, hits: NameHits) {
+        let count = hits.entries.len();
+        self.all = hits.entries;
+        self.apply_directory_stats();
+        if self.search.as_ref() != Some(&search) {
             self.filter.clear();
         }
-        self.info(format!(
-            "{count} Treffer in Dateien für „{query}“ (Ctrl-F für neue Suche, Esc zurück)"
-        ));
-        self.content_search = Some(query);
+        let query = &search.query;
+        self.info(match search.kind {
+            SearchKind::Content => format!(
+                "{count} Treffer in Dateien für „{query}“ (Ctrl-F für neue Suche, Esc zurück)"
+            ),
+            // Das Wichtige zuerst: Auf 80 Spalten wird das Ende abgeschnitten.
+            SearchKind::Names => {
+                let mut text = if hits.limited {
+                    format!("Nur die ersten {count} Treffer")
+                } else {
+                    format!("{count} Treffer")
+                };
+                match hits.skipped {
+                    0 => {}
+                    1 => text.push_str(" · 1 Ordner nicht lesbar"),
+                    skipped => text.push_str(&format!(" · {skipped} Ordner nicht lesbar")),
+                }
+                format!("{text} · Name enthält „{query}“ (Esc zurück)")
+            }
+        });
+        self.search = Some(search);
         self.rebuild_view(keep);
     }
 
@@ -1522,7 +1567,12 @@ impl App {
             Key::Char('F') => self.next_favorite(),
             Key::Char('s') => self.cycle_sort(),
             Key::Char('i') => self.toggle_directory_stats(),
-            Key::Ctrl('f') => self.mode = Mode::Input(Input::new(InputKind::ContentSearch, "")),
+            Key::Ctrl('f') => {
+                self.mode = Mode::Input(Input::new(InputKind::Search(SearchKind::Content), ""))
+            }
+            Key::Ctrl('p') => {
+                self.mode = Mode::Input(Input::new(InputKind::Search(SearchKind::Names), ""));
+            }
             Key::Ctrl('t') => self.new_tab(),
             Key::Ctrl('w') => self.close_tab(),
             Key::Tab => self.next_tab(),
@@ -1562,7 +1612,7 @@ impl App {
 
     /// Esc im Normalmodus hebt der Reihe nach Filter, Markierung und Zwischenablage auf.
     fn cancel(&mut self) {
-        if self.content_search.take().is_some() {
+        if self.search.take().is_some() {
             self.reload(None);
         } else if !self.filter.is_empty() {
             self.set_filter(String::new());
@@ -1604,7 +1654,10 @@ impl App {
         match &input.kind {
             InputKind::Filter => {}
             InputKind::GoTo => self.apply_goto(&name),
-            InputKind::ContentSearch => self.start_search(name, None),
+            InputKind::Search(kind) => {
+                let kind = *kind;
+                self.start_search(Search { kind, query: name }, None);
+            }
             InputKind::ArchiveCreate(paths) => self.apply_create_archive(&name, paths.clone()),
             InputKind::Rename(old) => self.apply_rename(old, &name),
             InputKind::NewFile => self.apply_create(&name, false),
@@ -2076,7 +2129,7 @@ impl App {
         }
         self.watch_check = Instant::now();
         // Eine Trefferliste wird nicht bei jeder Änderung neu gesucht.
-        if self.content_search.is_some() {
+        if self.search.is_some() {
             return false;
         }
         let stamp = stamp_of(&self.cwd);
@@ -2140,14 +2193,14 @@ impl App {
             },
             Outcome::Search {
                 root,
-                query,
+                search,
                 keep,
                 result,
             } => match result {
                 // Der Benutzer ist inzwischen woanders; die Treffer gehören nicht hierher.
                 Ok(_) if root != self.cwd => self.info("Suche verworfen: Ordner gewechselt"),
-                Ok(entries) => self.finish_search(query, keep, entries),
-                Err(error) => self.report_failure("Inhaltssuche", &error, cancelled),
+                Ok(hits) => self.finish_search(search, keep, hits),
+                Err(error) => self.report_failure("Suche", &error, cancelled),
             },
             Outcome::Crashed => {
                 self.reload(None);
@@ -2169,9 +2222,7 @@ impl App {
     fn reload_after(&mut self, select: Option<(PathBuf, String)>) {
         let select = select
             .filter(|(directory, _)| {
-                *directory == self.cwd
-                    && self.content_search.is_none()
-                    && matches!(self.mode, Mode::Normal)
+                *directory == self.cwd && self.search.is_none() && matches!(self.mode, Mode::Normal)
             })
             .map(|(_, name)| name);
         if select.is_some() {
@@ -2273,7 +2324,7 @@ impl App {
             return self.fail("Archive sind schreibgeschützt");
         }
         if !paths.is_empty() {
-            let elsewhere = self.content_search.is_none()
+            let elsewhere = self.search.is_none()
                 && paths
                     .iter()
                     .any(|path| path.parent() != Some(self.cwd.as_path()));
@@ -2840,6 +2891,64 @@ mod tests {
         fs::remove_file(tmp.path().join("alpha.txt"))?;
         press(&mut app, &[Key::Char('u'), Key::Char('j')]);
         assert_eq!(fs::read_to_string(tmp.path().join("alpha.txt"))?, "a");
+        Ok(())
+    }
+
+    fn name_search(app: &mut App, query: &str) {
+        press(app, &[Key::Ctrl('p')]);
+        type_text(app, query);
+        press(app, &[Key::Enter]);
+    }
+
+    #[test]
+    fn name_search_lists_relative_paths_and_esc_returns() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        name_search(&mut app, "INNER");
+        assert_eq!(names(&app), ["dir/inner.txt"]);
+        assert!(message(&app).starts_with("1 Treffer"));
+        assert!(matches!(app.preview, Preview::Text { .. }));
+
+        // Umbenennen aus der Trefferliste heraus aktualisiert die Treffer.
+        press(&mut app, &[Key::Char('r'), Key::Ctrl('u')]);
+        type_text(&mut app, "inner2.txt");
+        press(&mut app, &[Key::Enter]);
+        assert_eq!(names(&app), ["dir/inner2.txt"]);
+
+        press(&mut app, &[Key::Esc]);
+        assert!(app.search.is_none());
+        assert_eq!(names(&app), ["dir", "alpha.txt", "beta.txt"]);
+
+        name_search(&mut app, "dir");
+        press(&mut app, &[Key::Enter]);
+        assert_eq!(app.cwd, tmp.path().join("dir"));
+        assert!(app.search.is_none());
+
+        name_search(&mut app, "gibt es nicht");
+        assert_eq!(app.len(), 0);
+        name_search(&mut app, " ");
+        assert!(app.message.as_ref().is_some_and(|m| m.is_error));
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_or_outdated_searches_leave_the_view_alone() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        app.handle_key(Key::Ctrl('p'));
+        type_text(&mut app, "a");
+        app.handle_key(Key::Enter);
+        app.handle_key(Key::Ctrl('x'));
+        // Der Abbruch kann erst nach dem Ende der kurzen Suche eintreffen.
+        settle(&mut app);
+        assert!(message(&app).contains("abgebrochen") || app.search.is_some());
+
+        press(&mut app, &[Key::Esc, Key::Home]);
+        app.handle_key(Key::Ctrl('p'));
+        type_text(&mut app, "a");
+        app.handle_key(Key::Enter);
+        app.handle_key(Key::Enter);
+        settle(&mut app);
+        assert!(app.search.is_none());
+        assert_eq!(names(&app), ["inner.txt"]);
         Ok(())
     }
 

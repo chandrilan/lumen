@@ -22,11 +22,11 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten kann eine sitzungsweite Admin-Freigabe mit `!` aktiviert werden.
 - **Schneller Überblick:** Ordner zuerst, Sortierung nach Name, optional rekursiver Ordner-/Dateigröße oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status. Rekursive Ordnerstatistiken sind standardmäßig aus und werden mit `i` bei Bedarf aktiviert; sie werden im Hintergrund berechnet und zwischengespeichert, bis `R` sie aktualisiert.
 - **Erweiterte Vorschau:** Ordner, Text und Hexdump; JSON wird eingerückt, CSV/TSV als Spaltentabelle und TOML/YAML zeilenweise dargestellt. PDF- sowie Audio-/Videometadaten erscheinen, wenn `pdfinfo` bzw. `ffprobe` installiert ist. Die Vorschau ist begrenzt und öffnet keine FIFOs oder Gerätedateien.
-- **Hintergrundoperationen:** Kopieren, Verschieben, Löschen, Archivoperationen und Inhaltssuche blockieren die Oberfläche nicht; Fortschritt wird angezeigt, `Ctrl-X` bricht ab.
+- **Hintergrundoperationen:** Kopieren, Verschieben, Löschen, Archivoperationen und Suchen blockieren die Oberfläche nicht; Fortschritt wird angezeigt, `Ctrl-X` bricht ab.
 - **Sammel-Umbenennen:** `r` öffnet die Namen mehrerer markierter Einträge als Liste in `nano`. Vor der Ausführung wird alles geprüft; auch Namenstausch und Ketten funktionieren.
 - **Rückgängig:** `u` nimmt Umbenennen, Verschieben und Papierkorb-Aktionen zurück.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
-- **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
+- **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`), mit `Ctrl-P` rekursiv nach Datei- und Ordnernamen (ohne externes Programm).
 - **Archive:** TAR- und ZIP-Archive mit `Enter` als schreibgeschützte Verzeichnisstruktur öffnen, verschachtelt navigieren und Dateien daraus kopieren; außerdem Archive entpacken, erstellen und zu bestehenden ZIP- bzw. unkomprimierten TAR-Archiven hinzufügen.
 - **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
 - **Schlank:** Rust-Binary, keine Runtime, keine Netzwerkverbindung und kein Hintergrunddienst.
@@ -88,6 +88,7 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `Enter` | Ordner/Archiv öffnen oder Textdatei in `nano` bearbeiten |
 | `Ctrl-T` / `Tab` / `Ctrl-W` | Tab öffnen / wechseln / schließen |
 | `Ctrl-F` | Rekursiv in Dateiinhalten suchen |
+| `Ctrl-P` | Rekursiv nach Dateinamen suchen |
 | `!` | Admin-Sitzung aktivieren; sudo-Ticket wird während der Sitzung erneuert |
 | `g` `G` / `Home` `End` | Zum Anfang / Ende |
 | `PgUp` `PgDn` | Seitenweise navigieren |

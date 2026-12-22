@@ -6,6 +6,7 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 
 ### Neu
 - `r` öffnet bei mehreren markierten Einträgen deren Namen als Liste in `nano`. Zeilenzahl, Namen, Duplikate und vorhandene Ziele werden vorab geprüft; bei einem Fehler ändert sich nichts. Tausch und Ketten sind möglich, `u` macht die ganze Aktion in einem Schritt rückgängig.
+- `Ctrl-P` sucht rekursiv nach Datei- und Ordnernamen, ohne externes Programm. Die Suche läuft im Hintergrund, folgt keinen Symlinks, überspringt unlesbare Ordner und zeigt höchstens 5.000 Treffer.
 
 ## [1.3.0] – 2026-12-22
 

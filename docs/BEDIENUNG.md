@@ -25,6 +25,7 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 | `Tab` | Zum nächsten Tab wechseln |
 | `Ctrl-W` | Aktuellen Tab schließen (mindestens ein Tab bleibt) |
 | `Ctrl-F` | Rekursive Inhaltssuche mit `ripgrep` starten |
+| `Ctrl-P` | Rekursive Suche nach Datei- und Ordnernamen starten |
 | `f` / `F` | Aktuelles Verzeichnis als Favorit speichern/entfernen; nächsten Favoriten öffnen |
 | `s` | Sortierung Name → Größe → Änderungszeit wechseln; Größe aktiviert die Ordnerstatistik |
 | `i` | Rekursive Ordnergrößen und Dateianzahlen ein-/ausschalten |
@@ -51,6 +52,8 @@ Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgeh
 - `R` oder `F5` liest den Ordner neu ein, wenn andere Programme Dateien geändert haben.
 
 Der Filter `/` sucht ohne Beachtung der Groß-/Kleinschreibung in Dateinamen des aktuellen Ordners. `Ctrl-F` startet zusätzlich eine rekursive Volltextsuche mit `ripgrep` (`rg`); Treffer werden als Dateiliste angezeigt. Die Suche ist case-insensitive, verwendet feste Zeichenfolgen und überspringt `.git` sowie per `.gitignore` ausgeschlossene Dateien. Nicht lesbare Dateien werden ausgelassen. Treffer erscheinen mit ihrem relativen Pfad. `Esc` beendet die Trefferansicht und stellt den Ordner wieder her. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`. Die Favoritenliste wird atomar aktualisiert; nicht mehr vorhandene Ordner werden beim Anspringen übersprungen. Die Sortierung gilt für die aktuelle Sitzung. Die rekursive Ordnerstatistik ist optional (`i`), wird erst beim Aktivieren im Hintergrund berechnet und für jeden Pfad zwischengespeichert, bis `R` oder `F5` sie neu berechnet. Beim erneuten Betreten oder Zurückkehren werden vorhandene Cache-Ergebnisse wiederverwendet; andere Unterordner werden erst ausgewertet, wenn sie in der aktuellen Ansicht benötigt werden.
+
+`Ctrl-P` sucht ab dem aktuellen Ordner rekursiv nach Dateien und Ordnern, deren Name den Suchbegriff enthält; Groß-/Kleinschreibung spielt keine Rolle. Ein externes Programm ist nicht nötig. Die Treffer erscheinen wie bei `Ctrl-F` als Liste mit relativem Pfad, `Enter` öffnet sie, `Esc` führt zurück. Versteckte Einträge werden mitgesucht, der Inhalt von `.git` nicht. Symlinks erscheinen als Treffer, werden aber nicht verfolgt. Nicht lesbare Ordner überspringt die Suche und nennt ihre Anzahl; mit aktiver Admin-Sitzung werden sie mit durchsucht. Angezeigt werden höchstens 5.000 Treffer, die nächstgelegenen zuerst; ist die Liste begrenzt, steht das in der Meldung. Die Suche läuft im Hintergrund, `Ctrl-X` bricht sie ab.
 
 Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Home-Verzeichnis expandiert. Bei Eingabe eines Dateipfads öffnet Lumen den Elternordner und wählt die Datei aus.
 

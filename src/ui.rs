@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::app::{App, Confirm, HELP_ROWS, Input, InputKind, Mode, count_label};
+use crate::app::{App, Confirm, HELP_ROWS, Input, InputKind, Mode, SearchKind, count_label};
 use crate::fs_ops::{self, Entry};
 use crate::preview::Preview;
 use crate::render::{Buffer, Rect, Rgb, Style};
@@ -298,8 +298,12 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     let mut right = width;
     // Der Pfad behält auch auf schmalen Terminals mindestens die Hälfte der Zeile.
     let badge = (width / 4).clamp(3, 26);
-    if let Some(query) = &app.content_search {
-        let label = format!(" Inhalt: {} ", truncate(query, badge));
+    if let Some(search) = &app.search {
+        let what = match search.kind {
+            SearchKind::Content => "Inhalt",
+            SearchKind::Names => "Name",
+        };
+        let label = format!(" {what}: {} ", truncate(&search.query, badge));
         let used = right_aligned(buf, right, 0, &label, Style::new(CRUST, TEAL).bold());
         right = right.saturating_sub(used + 1);
     }
@@ -349,7 +353,7 @@ fn draw_main(app: &App, buf: &mut Buffer, rect: Rect, now: SystemTime) {
     draw_box(buf, rect, &dir_title(app.shown_path(&app.cwd)), true);
     let inner = rect.inner();
     if app.len() == 0 {
-        let note = if app.filter.is_empty() {
+        let note = if app.filter.is_empty() && app.search.is_none() {
             "Leerer Ordner"
         } else {
             "Keine Treffer"
@@ -637,7 +641,8 @@ fn draw_input(buf: &mut Buffer, y: usize, input: &Input) {
         InputKind::NewDir => " Neuer Ordner ",
         InputKind::Filter => " Filter ",
         InputKind::GoTo => " Pfad öffnen ",
-        InputKind::ContentSearch => " Inhalte suchen ",
+        InputKind::Search(SearchKind::Content) => " Inhalte suchen ",
+        InputKind::Search(SearchKind::Names) => " Dateinamen suchen ",
         InputKind::ArchiveCreate(_) => " Archiv erstellen ",
         InputKind::Permissions(_) => " Berechtigungen (Oktal) ",
     };
@@ -730,6 +735,7 @@ fn draw_help(buf: &mut Buffer, scroll: usize) {
         ("s", "Sortierung: Name / Größe / Änderung"),
         ("i", "Rekursive Ordnergrößen/Anzahlen ein-/ausschalten"),
         ("Ctrl-F", "Rekursive Suche in Dateiinhalten (ripgrep)"),
+        ("Ctrl-P", "Rekursive Suche nach Dateinamen"),
         ("R  F5", "Neu laden"),
         ("Space", "Markieren"),
         ("a", "Alle markieren"),
@@ -915,7 +921,10 @@ mod tests {
         }
         app.show_hidden = true;
         app.stats_enabled = true;
-        app.content_search = Some("ein recht langer Suchbegriff".to_owned());
+        app.search = Some(crate::app::Search {
+            kind: SearchKind::Content,
+            query: "ein recht langer Suchbegriff".to_owned(),
+        });
         app.filter = "ein ebenso langer Filter".to_owned();
         for width in MIN_WIDTH..140 {
             rendered(&app, width, 24);

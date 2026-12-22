@@ -1,7 +1,7 @@
 //! Dateisystem: Verzeichnisse lesen, sortieren, kopieren, verschieben, löschen.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
@@ -12,6 +12,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::str::Chars;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,6 +21,9 @@ static ADMIN_SESSION: AtomicBool = AtomicBool::new(false);
 
 /// Kopierblock zwischen zwei Abbruchprüfungen.
 const COPY_CHUNK: u64 = 16 * 1024 * 1024;
+
+/// Höchstzahl der angezeigten Treffer bei der Suche nach Dateinamen.
+pub const MAX_NAME_HITS: usize = 5_000;
 
 /// Längster Dateiname unter Linux.
 const MAX_NAME_BYTES: usize = 255;
@@ -67,10 +71,14 @@ fn tool(program: &str) -> Command {
 }
 
 /// Führt ein Werkzeug aus und beendet es, sobald `progress` abgebrochen wird.
-pub fn run_tool(mut command: Command, progress: &Progress) -> io::Result<Output> {
+pub fn run_tool(command: Command, progress: &Progress) -> io::Result<Output> {
+    run_with_stdin(command, Stdio::null(), progress)
+}
+
+fn run_with_stdin(mut command: Command, stdin: Stdio, progress: &Progress) -> io::Result<Output> {
     progress.check()?;
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -91,6 +99,8 @@ pub fn run_tool(mut command: Command, progress: &Progress) -> io::Result<Output>
             break status;
         }
         if progress.is_cancelled() {
+            // Ein Kind mit fremden Rechten lässt sich nicht beenden. `wait` schließt
+            // aber dessen Standardeingabe, woran der Helfer den Abbruch erkennt.
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::new(ErrorKind::Interrupted, "Abgebrochen"));
@@ -127,20 +137,41 @@ fn admin_session_active() -> bool {
     ADMIN_SESSION.load(AtomicOrdering::Acquire)
 }
 
-fn helper_output(operation: &str, args: &[&OsStr]) -> io::Result<Output> {
+fn helper_command(operation: &str, args: &[&OsStr]) -> io::Result<Command> {
     if !admin_session_active() {
         return Err(io::Error::other("Admin-Sitzung nicht aktiviert (Taste !)"));
     }
     let executable = std::env::current_exe()?;
-    let output = Command::new("sudo")
+    let mut command = Command::new("sudo");
+    command
         .arg("-n")
         .arg("--")
         .arg(executable)
         .arg("--privileged-helper")
         .arg(operation)
-        .args(args)
+        .args(args);
+    Ok(command)
+}
+
+fn helper_output(operation: &str, args: &[&OsStr]) -> io::Result<Output> {
+    let output = helper_command(operation, args)?
         .stdin(Stdio::null())
         .output()?;
+    helper_result(output)
+}
+
+/// Wie `helper_output`, aber abbrechbar. Der Helfer muss dafür
+/// `cancel_when_stdin_closes` verwenden.
+fn helper_output_cancellable(
+    operation: &str,
+    args: &[&OsStr],
+    progress: &Progress,
+) -> io::Result<Output> {
+    let command = helper_command(operation, args)?;
+    helper_result(run_with_stdin(command, Stdio::piped(), progress)?)
+}
+
+fn helper_result(output: Output) -> io::Result<Output> {
     if output.status.success() {
         Ok(output)
     } else {
@@ -279,6 +310,17 @@ fn extract_archive_as_invoker(archive: &Path, destination: &Path) -> io::Result<
     Ok(())
 }
 
+/// Bricht im Helfer ab, sobald der aufrufende Prozess seine Seite schließt.
+fn cancel_when_stdin_closes() -> Arc<Progress> {
+    let progress = Arc::new(Progress::default());
+    let watched = Arc::clone(&progress);
+    thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+        watched.cancel();
+    });
+    progress
+}
+
 /// Privilegierter Einstiegspunkt. Argumente bleiben OsString, damit
 /// Nicht-UTF-8-Pfade verlustfrei übertragen werden.
 pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
@@ -308,6 +350,14 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
                 query,
                 &Progress::default(),
             )?)
+        }
+        "search-names" => {
+            let query = args
+                .get(2)
+                .and_then(|value| value.to_str())
+                .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Suchbegriff fehlt"))?;
+            let progress = cancel_when_stdin_closes();
+            encode_entries(&search_names_local(path(0)?, query, MAX_NAME_HITS, &progress)?.0)
         }
         "list-archive" => {
             let entries = list_archive_local(path(0)?, &Progress::default())?;
@@ -542,6 +592,93 @@ fn search_content_local(root: &Path, query: &str, progress: &Progress) -> io::Re
         })
         .filter(|entry| !entry.is_dir)
         .collect())
+}
+
+/// Treffer der Suche nach Dateinamen.
+#[derive(Debug, Default)]
+pub struct NameHits {
+    pub entries: Vec<Entry>,
+    /// Es gibt mehr Treffer, als angezeigt werden.
+    pub limited: bool,
+    /// Anzahl der übersprungenen, nicht lesbaren Ordner.
+    pub skipped: usize,
+}
+
+/// Sucht rekursiv nach Einträgen, deren Name `query` enthält (ohne Beachtung
+/// der Groß-/Kleinschreibung). Symlinks werden gefunden, aber nicht verfolgt;
+/// der Inhalt von `.git` bleibt wie bei der Inhaltssuche außen vor.
+pub fn search_names(root: &Path, query: &str, progress: &Progress) -> io::Result<NameHits> {
+    let (mut entries, skipped) = match search_names_local(root, query, MAX_NAME_HITS, progress) {
+        Ok((_, skipped)) if skipped > 0 && admin_session_active() => {
+            (search_names_as_admin(root, query, progress)?, 0)
+        }
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
+            (search_names_as_admin(root, query, progress)?, 0)
+        }
+        result => result?,
+    };
+    let limited = entries.len() > MAX_NAME_HITS;
+    entries.truncate(MAX_NAME_HITS);
+    for entry in &mut entries {
+        if let Ok(relative) = entry.path.strip_prefix(root) {
+            entry.name = relative.to_string_lossy().into_owned();
+        }
+    }
+    entries.sort_by(compare_entries);
+    Ok(NameHits {
+        entries,
+        limited,
+        skipped,
+    })
+}
+
+fn search_names_as_admin(root: &Path, query: &str, progress: &Progress) -> io::Result<Vec<Entry>> {
+    let args = [root.as_os_str(), OsStr::new(query)];
+    let output = helper_output_cancellable("search-names", &args, progress)?;
+    Ok(decode_entries(&output.stdout))
+}
+
+/// Liefert die Treffer und die Zahl der unlesbaren Ordner. Endet mit einem
+/// Treffer über `limit`, damit der Aufrufer die Begrenzung erkennt.
+fn search_names_local(
+    root: &Path,
+    query: &str,
+    limit: usize,
+    progress: &Progress,
+) -> io::Result<(Vec<Entry>, usize)> {
+    let needle = query.to_lowercase();
+    let mut hits = Vec::new();
+    let mut skipped = 0;
+    // Breitensuche: Bei begrenzter Trefferzahl erscheinen die nächstgelegenen.
+    let mut pending = VecDeque::from([root.to_path_buf()]);
+    while let Some(directory) = pending.pop_front() {
+        progress.check()?;
+        let items = match fs::read_dir(&directory) {
+            Ok(items) => items,
+            Err(error) if directory == root => return Err(error),
+            Err(error) => {
+                // Inzwischen gelöschte Ordner sind nicht „unlesbar“.
+                skipped += usize::from(error.kind() != ErrorKind::NotFound);
+                continue;
+            }
+        };
+        for item in items.flatten() {
+            progress.check()?;
+            let file_name = item.file_name();
+            let name = file_name.to_string_lossy();
+            if name.to_lowercase().contains(&needle) {
+                hits.extend(Entry::from_path(item.path(), name.clone().into_owned()));
+                if hits.len() > limit {
+                    return Ok((hits, skipped));
+                }
+            }
+            // `file_type` folgt Symlinks nicht.
+            if item.file_type().is_ok_and(|kind| kind.is_dir()) && name != ".git" {
+                pending.push_back(item.path());
+            }
+        }
+    }
+    Ok((hits, skipped))
 }
 
 fn path_name(path: &Path) -> String {
@@ -2799,6 +2936,83 @@ mod tests {
         let hits = search_content(tmp.path(), "suchwort", &Progress::default())?;
         let names: Vec<&str> = hits.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["a/mod.rs", "b/mod.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn name_search_finds_nested_entries_without_following_symlinks() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let root = tmp.path();
+        fs::create_dir_all(root.join("a/Bericht-Ordner"))?;
+        fs::create_dir(root.join(".git"))?;
+        fs::write(root.join("a/Bericht-Ordner/BERICHT 1.txt"), "x")?;
+        fs::write(root.join("a/.bericht"), "x")?;
+        fs::write(root.join(".git/bericht"), "x")?;
+        fs::write(root.join("a/anderes.txt"), "bericht")?;
+        // Eine Schleife und ein Link ins Leere: gefunden, aber nicht verfolgt.
+        symlink(root, root.join("a/bericht-schleife"))?;
+        symlink("nirgendwo", root.join("bericht-leer"))?;
+        let odd = OsString::from_vec(b"bericht-\xff".to_vec());
+        fs::write(root.join(&odd), "x")?;
+
+        let hits = search_names(root, "bericht", &Progress::default())?;
+        let found: Vec<&str> = hits.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            found,
+            [
+                "a/Bericht-Ordner",
+                "a/bericht-schleife",
+                "a/.bericht",
+                "a/Bericht-Ordner/BERICHT 1.txt",
+                "bericht-leer",
+                "bericht-\u{fffd}",
+            ]
+        );
+        assert!(!hits.limited);
+        assert_eq!(hits.skipped, 0);
+        assert!(hits.entries.iter().any(|e| e.path == root.join(&odd)));
+        Ok(())
+    }
+
+    #[test]
+    fn name_search_is_limited_cancellable_and_survives_unreadable_folders() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let root = tmp.path();
+        fs::create_dir_all(root.join("tief/tiefer"))?;
+        fs::write(root.join("tief/tiefer/x-fern"), "")?;
+        fs::write(root.join("x-nah"), "")?;
+        let progress = Progress::default();
+        // Ein Treffer mehr als erlaubt zeigt die Begrenzung an; Nahes kommt zuerst.
+        let (hits, _) = search_names_local(root, "x-", 0, &progress)?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "x-nah");
+
+        let locked = root.join("gesperrt");
+        fs::create_dir(&locked)?;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))?;
+        // root darf trotzdem lesen.
+        let expected = usize::from(fs::read_dir(&locked).is_err());
+        let hits = search_names(root, "x-", &progress)?;
+        assert_eq!((hits.entries.len(), hits.skipped), (2, expected));
+        if expected == 1 {
+            assert!(search_names(&locked, "x", &progress).is_err());
+        }
+
+        progress.cancel();
+        let error = search_names(root, "x-", &progress).expect_err("abgebrochen");
+        assert_eq!(error.kind(), ErrorKind::Interrupted);
+        Ok(())
+    }
+
+    #[test]
+    fn name_search_reports_the_limit() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        for index in 0..=MAX_NAME_HITS {
+            File::create(tmp.path().join(format!("t{index}")))?;
+        }
+        let hits = search_names(tmp.path(), "T", &Progress::default())?;
+        assert!(hits.limited);
+        assert_eq!(hits.entries.len(), MAX_NAME_HITS);
         Ok(())
     }
 

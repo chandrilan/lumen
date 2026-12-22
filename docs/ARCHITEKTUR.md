@@ -48,10 +48,10 @@ Crossterm events
 Die Ereignisschleife ruft regelmäßig `App::poll_tasks` auf und übernimmt Ergebnisse über Kanäle. Threads verändern den Anwendungszustand nie direkt.
 
 - **Dateioperation:** höchstens eine verändernde Operation gleichzeitig (`background`).
-- **Lesende Aufgabe:** Inhaltssuche oder Öffnen eines Archivs, auch neben einer Dateioperation (`lookup`).
+- **Lesende Aufgabe:** Inhaltssuche, Namenssuche oder Öffnen eines Archivs, auch neben einer Dateioperation (`lookup`).
 - **Ordnerstatistik** und **externe Vorschauen** laufen getrennt und enden, sobald sie nicht mehr gebraucht werden.
 
-`fs_ops::Progress` trägt Abbruchsignal und Bytezähler. Beim Beenden wartet Lumen auf die Dateioperation, damit sie ihre temporären Dateien entfernt.
+`fs_ops::Progress` trägt Abbruchsignal und Bytezähler. Die Namenssuche (`search_names`) läuft im eigenen Prozess; muss der privilegierte Helfer einspringen, erkennt er einen Abbruch am Schließen seiner Standardeingabe, weil sich ein sudo-Prozess nicht direkt beenden lässt. Beim Beenden wartet Lumen auf die Dateioperation, damit sie ihre temporären Dateien entfernt.
 
 ## Rendering
 
@@ -73,6 +73,6 @@ Graphemcluster werden als Einheiten verarbeitet. Breite Zeichen belegen zwei Ter
 
 ## Bewusste Grenzen
 
-Lumen ist ein fokussierter Dateimanager, kein Desktop-Dateibrowser mit eingebettetem Editor. Es gibt keine dauerhafte Sitzungsdatenbank, keinen Netzwerk-Dateisystem-Client und keine Bildvorschau. Suche, Archive und Medien-Metadaten nutzen externe Programme; andere Dateien werden über `xdg-open` geöffnet.
+Lumen ist ein fokussierter Dateimanager, kein Desktop-Dateibrowser mit eingebettetem Editor. Es gibt keine dauerhafte Sitzungsdatenbank, keinen Netzwerk-Dateisystem-Client und keine Bildvorschau. Inhaltssuche, Archive und Medien-Metadaten nutzen externe Programme; andere Dateien werden über `xdg-open` geöffnet.
 
 Diese Grenzen halten den Kern klein und reduzieren zusätzliche Fehlerquellen. Neue Funktionen sollten einen klaren Bediennutzen haben, die Dateisystem-Sicherheitsinvarianten erhalten und ohne unnötige Hintergrundaktivität auskommen.
