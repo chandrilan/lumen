@@ -47,7 +47,7 @@ Kein Release veröffentlichen, wenn eine automatisierte Prüfung fehlschlägt, D
 
 1. Sicherstellen, dass `main` den gewünschten Release-Stand enthält und CI grün ist.
 2. Unter **Actions → Release → Run workflow** den Branch `main` wählen.
-3. Die Paketversion ohne Präfix eintragen (z. B. `1.3.0`).
+3. Die Paketversion ohne Präfix eintragen (z. B. `1.4.0`).
 4. Der Workflow prüft Version, Lizenz, Formatierung, Clippy, Tests, Rust 1.87 und den Release-Build.
 5. Erst nach allen Gates erzeugt er den annotierten Tag `vVERSION`, baut das Archiv, prüft SHA-256 und veröffentlicht das GitHub-Release.
 

@@ -4,6 +4,8 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 
 ## [Unreleased]
 
+## [1.4.0] – 2026-12-22
+
 ### Neu
 - Einführung beim ersten Start: fünf kurze Seiten mit den wichtigsten Tasten, jederzeit überspringbar und später über `?` wieder aufrufbar.
 - `?` zeigt alle Befehle nach Themen, durchsuchbar und mit `Enter` direkt ausführbar.

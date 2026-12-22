@@ -14,7 +14,7 @@ Linux · Rust · GPL-3.0-or-later
 
 Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers ins Terminal: links der Kontext, in der Mitte die Dateiliste, rechts die Vorschau. Die Oberfläche bleibt auch bei schmalen Terminals sinnvoll nutzbar und zeichnet nur geänderte Zellen neu.
 
-> **Release-Linie:** 1.3.0 · Linux-only · Rust 1.87+
+> **Release-Linie:** 1.4.0 · Linux-only · Rust 1.87+
 
 ## Auf einen Blick
 
