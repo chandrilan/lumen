@@ -3,9 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::app::{
-    App, Confirm, ConflictDialog, HELP_ROWS, Input, InputKind, Mode, SearchKind, count_label,
-};
+use crate::app::{App, Confirm, ConflictDialog, Input, InputKind, Mode, SearchKind, count_label};
+use crate::commands::{Menu, Row as MenuRow, SECTIONS};
 use crate::fs_ops::{self, Entry};
 use crate::image::Picture;
 use crate::preview::Preview;
@@ -79,6 +78,10 @@ pub fn draw(app: &App, buf: &mut Buffer, now: SystemTime) {
         return;
     }
 
+    if let Mode::Intro(intro) = &app.mode {
+        return intro.draw(buf);
+    }
+
     draw_header(app, buf);
     let panes = layout(width, height);
     if let Some(rect) = panes.parent {
@@ -90,8 +93,8 @@ pub fn draw(app: &App, buf: &mut Buffer, now: SystemTime) {
     }
     draw_status(app, buf, height - 2);
     draw_prompt(app, buf, height - 1);
-    if let Mode::Help(scroll) = app.mode {
-        draw_help(buf, scroll);
+    if let Mode::Menu(menu) = &app.mode {
+        draw_menu(buf, menu);
     }
     if let Mode::Conflict(dialog) = &app.mode {
         draw_conflict(buf, dialog, now);
@@ -107,10 +110,23 @@ fn right_aligned(buf: &mut Buffer, right: usize, y: usize, text: &str, style: St
 }
 
 fn draw_box(buf: &mut Buffer, rect: Rect, title: &str, focused: bool) {
+    let (border, text) = if focused {
+        (LAVENDER, LAVENDER)
+    } else {
+        (SURFACE2, SUBTEXT0)
+    };
+    draw_titled_frame(buf, rect, title, border, text);
+}
+
+pub fn draw_frame(buf: &mut Buffer, rect: Rect, title: &str, color: Rgb) {
+    draw_titled_frame(buf, rect, title, color, SUBTEXT0);
+}
+
+fn draw_titled_frame(buf: &mut Buffer, rect: Rect, title: &str, color: Rgb, text: Rgb) {
     if rect.w < 3 || rect.h < 3 {
         return;
     }
-    let border = Style::new(if focused { LAVENDER } else { SURFACE2 }, BASE);
+    let border = Style::new(color, BASE);
     let (left, right, top, bottom) = (rect.x, rect.right() - 1, rect.y, rect.bottom() - 1);
     for x in left + 1..right {
         buf.put_char(x, top, '─', border);
@@ -128,7 +144,7 @@ fn draw_box(buf: &mut Buffer, rect: Rect, title: &str, focused: bool) {
     let room = rect.w.saturating_sub(6);
     if room > 0 && !title.is_empty() {
         let label = format!(" {} ", truncate(title, room));
-        let style = Style::new(if focused { LAVENDER } else { SUBTEXT0 }, BASE).bold();
+        let style = Style::new(text, BASE).bold();
         buf.put_str(left + 2, top, &label, style, rect.w - 4);
     }
 }
@@ -522,12 +538,11 @@ fn token_style(token: Token) -> Style {
         Token::Plain => TEXT,
         Token::Keyword => MAUVE,
         Token::Type => YELLOW,
-        Token::Function | Token::Tag => BLUE,
+        Token::Function | Token::Tag | Token::Key => BLUE,
         Token::String => GREEN,
         Token::Number => PEACH,
         Token::Comment => return Style::new(OVERLAY0, BASE).italic(),
         Token::Meta => PINK,
-        Token::Key => LAVENDER,
         Token::Heading => return Style::new(PEACH, BASE).bold(),
         Token::Emphasis => return Style::new(RED, BASE).bold(),
     };
@@ -648,6 +663,7 @@ fn draw_prompt(app: &App, buf: &mut Buffer, y: usize) {
         Mode::Confirm(confirm) => draw_confirm(buf, y, confirm),
         Mode::Conflict(_) => draw_keys(
             buf,
+            1,
             y,
             &[
                 ("s", "überspringen"),
@@ -669,29 +685,62 @@ fn draw_prompt(app: &App, buf: &mut Buffer, y: usize) {
                     width.saturating_sub(used + 2),
                 );
             }
-            None => draw_hints(buf, y),
+            None => draw_hints(app, buf, y),
         },
     }
 }
 
-fn draw_hints(buf: &mut Buffer, y: usize) {
-    const HINTS: &[(&str, &str)] = &[
-        ("↑↓", "wählen"),
-        ("←→", "Ordner"),
-        ("Space", "markieren"),
-        ("y x p", "kopieren"),
-        ("d", "löschen"),
-        ("?", "Hilfe"),
-        ("q", "beenden"),
-    ];
-    draw_keys(buf, y, HINTS);
+/// Die Tasten, die in der aktuellen Lage weiterhelfen. Der Weg zur Übersicht
+/// steht immer vorn und verschwindet auch auf schmalen Terminals nicht.
+fn draw_hints(app: &App, buf: &mut Buffer, y: usize) {
+    let width = buf.width();
+    let pill = Style::new(CRUST, LAVENDER).bold();
+    let x = 1 + buf.put_str(1, y, " ? Alle Befehle ", pill, width) + 2;
+    let hints: &[(&str, &str)] = if app.marks.len() > 1 {
+        &[
+            ("y", "kopieren"),
+            ("x", "ausschneiden"),
+            ("r", "umbenennen"),
+            ("d", "löschen"),
+            ("Esc", "aufheben"),
+        ]
+    } else if app.clipboard.is_some() {
+        &[
+            ("p", "hier einfügen"),
+            ("Enter", "Ordner öffnen"),
+            ("←", "zurück"),
+            ("Esc", "verwerfen"),
+        ]
+    } else if app.search.is_some() || !app.filter.is_empty() {
+        &[
+            ("↑↓", "wählen"),
+            ("Enter", "öffnen"),
+            ("Esc", "Suche beenden"),
+        ]
+    } else if app.is_read_only() {
+        &[
+            ("↑↓", "wählen"),
+            ("Enter", "öffnen"),
+            ("y", "herauskopieren"),
+            ("←", "zurück"),
+        ]
+    } else {
+        &[
+            ("↑↓", "wählen"),
+            ("Enter", "öffnen"),
+            ("←", "zurück"),
+            ("y", "kopieren"),
+            ("q", "beenden"),
+            ("d", "löschen"),
+        ]
+    };
+    draw_keys(buf, x, y, hints);
 }
 
-fn draw_keys(buf: &mut Buffer, y: usize, keys: &[(&str, &str)]) {
+fn draw_keys(buf: &mut Buffer, mut x: usize, y: usize, keys: &[(&str, &str)]) {
     let width = buf.width();
-    let mut x = 1;
     for (key, label) in keys {
-        let needed = str_width(key) + 1 + str_width(label) + 3;
+        let needed = str_width(key) + 1 + str_width(label);
         if x + needed > width {
             break;
         }
@@ -863,51 +912,17 @@ fn draw_conflict(buf: &mut Buffer, dialog: &ConflictDialog, now: SystemTime) {
     }
 }
 
-fn draw_help(buf: &mut Buffer, scroll: usize) {
-    const LINES: [(&str, &str); HELP_ROWS] = [
-        ("↑ ↓  j k", "Auswählen"),
-        ("← h  Backspace", "Ordner zurück"),
-        (
-            "→ l  /  Enter",
-            "Öffnen (Standard-App) / Text in nano bearbeiten",
-        ),
-        ("g G  Home End", "Anfang / Ende"),
-        ("PgUp PgDn", "Seitenweise"),
-        ("J  K", "Vorschau nach unten / oben verschieben"),
-        ("~  :", "Home-Ordner / Pfad direkt öffnen"),
-        ("Ctrl-T Tab Ctrl-W", "Tabs öffnen / wechseln / schließen"),
-        ("f / F", "Favorit setzen / nächsten Favoriten öffnen"),
-        (".  /", "Versteckte Dateien / Namensfilter"),
-        ("s", "Sortierung: Name / Größe / Änderung"),
-        ("i", "Rekursive Ordnergrößen/Anzahlen ein-/ausschalten"),
-        ("Ctrl-F", "Rekursive Suche in Dateiinhalten (ripgrep)"),
-        ("Ctrl-P", "Rekursive Suche nach Dateinamen"),
-        ("R  F5", "Neu laden"),
-        ("Space", "Markieren"),
-        ("a", "Alle markieren"),
-        (
-            "y  x  p",
-            "Kopieren · Ausschneiden · Einfügen (fragt bei Konflikt)",
-        ),
-        ("d  D", "Papierkorb · Endgültig löschen"),
-        ("r  F2", "Umbenennen (mehrere Markierte als Liste in nano)"),
-        ("m", "Unix-Berechtigungen bearbeiten (Oktalmodus)"),
-        ("Ctrl-X", "Laufende Hintergrundoperation abbrechen"),
-        ("n  N", "Neue Datei · Neuer Ordner"),
-        ("u", "Umbenennen/Verschieben/Papierkorb rückgängig"),
-        ("Esc", "Filter · Markierung aufheben"),
-        ("?  F1", "Diese Hilfe"),
-        ("! ", "Admin-Sitzung aktivieren (sudo)"),
-        ("q  Ctrl-C", "Beenden"),
-        ("Archive", ""),
-        ("Enter", "Archiv virtuell öffnen (schreibgeschützt)"),
-        ("e", "Archiv entpacken (ohne Überschreiben)"),
-        ("z", "Auswahl als TAR/ZIP archivieren"),
-        ("A", "Markierte Einträge zum markierten Archiv hinzufügen"),
-    ];
+/// Übersicht aller Befehle mit Suchfeld.
+fn draw_menu(buf: &mut Buffer, menu: &Menu) {
     let (width, height) = (buf.width(), buf.height());
-    let w = 76.min(width.saturating_sub(2));
-    let h = (LINES.len() + 3).min(height.saturating_sub(2));
+    let rows = menu.rows();
+    let w = 72.min(width.saturating_sub(2));
+    // Die Höhe richtet sich nach der vollen Liste, damit beim Tippen nichts springt.
+    let all: usize = SECTIONS
+        .iter()
+        .map(|(_, commands)| commands.len() + 1)
+        .sum();
+    let h = (all + 5).min(height.saturating_sub(2));
     let rect = Rect {
         x: (width - w) / 2,
         y: (height - h) / 2,
@@ -915,43 +930,109 @@ fn draw_help(buf: &mut Buffer, scroll: usize) {
         h,
     };
     buf.fill(rect, BASE_STYLE);
-    draw_box(buf, rect, "Tastenkürzel", true);
-
+    draw_box(buf, rect, "Alle Befehle", true);
     let inner = rect.inner();
-    let content_rows = inner.h.saturating_sub(1);
-    for (row, (key, label)) in LINES.iter().skip(scroll).take(content_rows).enumerate() {
-        let y = inner.y + row;
-        if label.is_empty() {
-            buf.put_str(
-                inner.x + 1,
-                y,
-                key,
-                Style::new(MAUVE, BASE).bold(),
-                inner.w.saturating_sub(2),
-            );
-        } else {
-            buf.put_str(inner.x + 2, y, key, Style::new(LAVENDER, BASE).bold(), 17);
-            buf.put_str(
-                inner.x + 20,
-                y,
-                label,
-                Style::new(SUBTEXT0, BASE),
-                inner.w.saturating_sub(21),
-            );
+    let (x, room) = (inner.x + 1, inner.w.saturating_sub(2));
+
+    let field = Style::new(TEXT, SURFACE0);
+    buf.fill(
+        Rect {
+            x,
+            w: room,
+            h: 1,
+            ..inner
+        },
+        field,
+    );
+    if menu.query.is_empty() {
+        let note = truncate(
+            "Tippen zum Suchen, z. B. „kopieren“",
+            room.saturating_sub(3),
+        );
+        buf.put_str(
+            x + 2,
+            inner.y,
+            &note,
+            Style::new(OVERLAY0, SURFACE0).italic(),
+            room,
+        );
+        buf.put_char(x + 1, inner.y, ' ', field.inverted());
+    } else {
+        let shown = tail(&menu.query, room.saturating_sub(3));
+        let used = buf.put_str(x + 1, inner.y, &shown, field, room.saturating_sub(2));
+        buf.put_char(x + 1 + used, inner.y, ' ', field.inverted());
+    }
+
+    let list = Rect {
+        y: inner.y + 1,
+        h: inner.h.saturating_sub(2),
+        ..inner
+    };
+    if rows.is_empty() {
+        centered_note(
+            buf,
+            list,
+            "Kein passender Befehl",
+            Style::new(OVERLAY0, BASE).italic(),
+        );
+    }
+    let mut number = 0;
+    let numbered: Vec<(Option<usize>, &MenuRow)> = rows
+        .iter()
+        .map(|row| match row {
+            MenuRow::Section(_) => (None, row),
+            MenuRow::Command(_) => {
+                number += 1;
+                (Some(number - 1), row)
+            }
+        })
+        .collect();
+    let current = numbered
+        .iter()
+        .position(|(index, _)| *index == Some(menu.selected))
+        .unwrap_or(0);
+    let offset = centered_offset(rows.len(), list.h, current);
+    for (line, (index, row)) in numbered.iter().skip(offset).take(list.h).enumerate() {
+        let y = list.y + line;
+        match row {
+            MenuRow::Section(name) => {
+                buf.put_str(x, y, name, Style::new(MAUVE, BASE).bold(), room);
+            }
+            MenuRow::Command(command) => {
+                let selected = *index == Some(menu.selected);
+                let bg = if selected { SURFACE1 } else { BASE };
+                buf.fill(Rect { y, h: 1, ..inner }, Style::new(TEXT, bg));
+                if selected {
+                    buf.put_char(inner.x, y, '▌', Style::new(BLUE, bg));
+                }
+                let keys = Style::new(LAVENDER, bg).bold();
+                buf.put_str(x + 1, y, command.keys, keys, 10);
+                let room = room.saturating_sub(12);
+                let label = truncate(command.label, room);
+                buf.put_str(x + 12, y, &label, Style::new(TEXT, bg), room);
+            }
         }
     }
-    if inner.h > 0 {
-        let footer = if content_rows < LINES.len() {
-            "↑ ↓ blättern · Beliebige andere Taste schließt die Hilfe"
-        } else {
-            "Beliebige Taste schließt die Hilfe"
-        };
-        buf.put_str(
-            inner.x + 1,
-            inner.y + inner.h - 1,
-            footer,
-            Style::new(MAUVE, BASE),
-            inner.w.saturating_sub(2),
+    let footer = [
+        ("Enter", "ausführen"),
+        ("↑↓", "wählen"),
+        ("Esc", "schließen"),
+    ];
+    let mut at = x;
+    for (key, label) in footer {
+        let needed = str_width(key) + 1 + str_width(label);
+        if at + needed > x + room {
+            break;
+        }
+        let y = inner.bottom() - 1;
+        at += buf.put_str(at, y, key, Style::new(LAVENDER, BASE).bold(), room);
+        let label = format!(" {label}   ");
+        at += buf.put_str(
+            at,
+            y,
+            &label,
+            Style::new(OVERLAY0, BASE),
+            (x + room).saturating_sub(at),
         );
     }
 }
@@ -1023,19 +1104,45 @@ mod tests {
     }
 
     #[test]
-    fn help_overlay_is_drawn_on_top() -> io::Result<()> {
+    fn command_menu_lists_searches_and_fits_every_size() -> io::Result<()> {
         let (_tmp, mut app) = sample()?;
         app.handle_key(Key::Char('?'));
-        let screen = rendered(&app, 100, 40).join("\n");
-        assert!(screen.contains("Tastenkürzel"));
-        assert!(screen.contains("Beliebige Taste"));
-        assert!(screen.contains("Markierte Einträge zum markierten Archiv"));
-
-        app.set_rows(visible_rows(24));
-        app.handle_key(Key::PageDown);
+        let screen = rendered(&app, 100, 70).join("\n");
+        for (section, commands) in SECTIONS {
+            assert!(screen.contains(section));
+            for command in *commands {
+                assert!(screen.contains(command.label), "{}", command.label);
+            }
+        }
+        // Der ausgewählte Befehl bleibt auf jeder Höhe sichtbar.
+        for height in MIN_HEIGHT..30 {
+            for width in [MIN_WIDTH, 50, 80] {
+                assert!(rendered(&app, width, height).join("\n").contains("Öffne"));
+            }
+        }
+        app.handle_key(Key::Up);
+        assert!(rendered(&app, 80, 24).join("\n").contains("Beenden"));
+        for c in "papierk".chars() {
+            app.handle_key(Key::Char(c));
+        }
         let screen = rendered(&app, 80, 24).join("\n");
-        assert!(screen.contains("↑ ↓ blättern"));
-        assert!(screen.contains("Markierte Einträge zum markierten Archiv"));
+        assert!(screen.contains("In den Papierkorb") && !screen.contains("Beenden"));
+        Ok(())
+    }
+
+    #[test]
+    fn hints_match_the_situation_and_always_name_the_menu() -> io::Result<()> {
+        let (_tmp, mut app) = sample()?;
+        let last = |app: &App, width| rendered(app, width, 24).pop().unwrap_or_default();
+        for width in [MIN_WIDTH, 80] {
+            assert!(last(&app, width).contains("? Alle Befehle"));
+        }
+        assert!(last(&app, 80).contains("q beenden"));
+        app.handle_key(Key::Char('y'));
+        app.message = None;
+        assert!(last(&app, 80).contains("p hier einfügen"));
+        app.handle_key(Key::Char('a'));
+        assert!(last(&app, 80).contains("r umbenennen"));
         Ok(())
     }
 

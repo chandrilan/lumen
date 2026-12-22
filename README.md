@@ -18,6 +18,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 
 ## Auf einen Blick
 
+- **Leichter Einstieg:** Beim ersten Start führt eine kurze Tour durch die wichtigsten Tasten. `?` öffnet alle Befehle: tippen sucht, `Enter` führt aus. Unten stehen immer die Tasten, die gerade weiterhelfen.
 - **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel, Pfadsprung und mehrere Tabs.
 - **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten kann eine sitzungsweite Admin-Freigabe mit `!` aktiviert werden.
 - **Schneller Überblick:** Ordner zuerst, Sortierung nach Name, optional rekursiver Ordner-/Dateigröße oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status. Rekursive Ordnerstatistiken sind standardmäßig aus und werden mit `i` bei Bedarf aktiviert; sie werden im Hintergrund berechnet und zwischengespeichert, bis `R` sie aktualisiert.
@@ -117,7 +118,7 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `J` / `K` | Vorschau nach unten / oben verschieben |
 | `Ctrl-X` | Laufende Hintergrundoperation abbrechen |
 | `Esc` | Filter, Markierung oder Zwischenablage aufheben |
-| `?` / `F1` | Hilfe anzeigen |
+| `?` / `F1` | Alle Befehle anzeigen, durchsuchen und ausführen |
 | `q` / `Ctrl-C` | Beenden |
 
 Eine ausführliche Anleitung mit Arbeitsabläufen und Hinweisen steht in **[docs/BEDIENUNG.md](docs/BEDIENUNG.md)**.

@@ -1,9 +1,11 @@
 //! lumen – ein moderner Terminal-Dateimanager für Linux.
 
 mod app;
+mod commands;
 mod fs_ops;
 mod image;
 mod input;
+mod intro;
 mod preview;
 mod render;
 mod syntax;
@@ -40,7 +42,7 @@ Optionen:
   -h, --help       Diese Hilfe
   -V, --version    Version anzeigen
 
-Im Programm zeigt „?“ alle Tastenkürzel.";
+Im Programm zeigt „?“ alle Befehle; tippen sucht, Enter führt aus.";
 
 enum Cli {
     Run(PathBuf),
@@ -187,6 +189,7 @@ fn run() -> io::Result<()> {
             format!("{}: {}", start.display(), fs_ops::describe(&error)),
         )
     })?;
+    app.welcome(app::intro_marker());
     let mut terminal = Terminal::enter()?;
     let result = event_loop(&mut terminal, &mut app);
     drop(terminal);

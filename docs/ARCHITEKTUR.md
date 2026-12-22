@@ -35,6 +35,8 @@ Crossterm events
 | `term.rs` | Raw-Mode, Alternate Screen, Crossterm-Ereignisse und Wiederherstellung |
 | `input.rs` | Kleine terminalunabhängige Tastendarstellung |
 | `app.rs` | Zustandsautomat, Navigation (einschließlich Pfadsprung), Auswahl und Aktionen |
+| `commands.rs` | Liste aller Befehle und ihre durchsuchbare Übersicht |
+| `intro.rs` | Einführung beim ersten Start |
 | `fs_ops.rs` | Verzeichnisauflistung, Sortierung und Dateioperationen |
 | `preview.rs` | Begrenzte Datei- und Ordnervorschau |
 | `image.rs` | Begrenztes Dekodieren und Verkleinern für die Bildvorschau |
@@ -82,6 +84,10 @@ Bilder werden als `▀` in den vorhandenen Zellpuffer gezeichnet: Die Schriftfar
 `Picture` behält eine auf höchstens 1024 Bildpunkte Seitenlänge verkleinerte Fassung; daraus entsteht bei jeder Fenstergröße die Anzeige. Abmessungen werden geprüft, bevor Speicher angefordert wird, und es wird immer nur ein Bild gleichzeitig dekodiert. Gemessen wurden kurzzeitig rund 150 MB für ein JPEG mit 48 Megapixeln und 290 MB, wenn es progressiv gespeichert ist; danach sind es wieder unter 10 MB.
 
 Verwendet werden die Decoder `png`, `zune-jpeg`, `gif` und `image-webp` direkt (zusammen rund 0,76 MB, MIT oder Apache-2.0). Das Sammelpaket `image` wäre größer (rund 1,03 MB) und verlangt in der aktuellen Version Rust 1.88.
+
+## Befehlsübersicht
+
+`commands.rs` ist die einzige Quelle der Übersicht unter `?`. Ein ausgewählter Befehl wird als Tastendruck an `handle_normal` übergeben; Rückfragen und Schreibschutz gelten dadurch genauso wie bei der Taste selbst. Ein Test stellt sicher, dass jede aufgeführte Taste belegt ist.
 
 ## Dateisystem-Sicherheitsinvarianten
 

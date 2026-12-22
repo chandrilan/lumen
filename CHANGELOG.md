@@ -5,6 +5,9 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 ## [Unreleased]
 
 ### Neu
+- Einführung beim ersten Start: fünf kurze Seiten mit den wichtigsten Tasten, jederzeit überspringbar und später über `?` wieder aufrufbar.
+- `?` zeigt alle Befehle nach Themen, durchsuchbar und mit `Enter` direkt ausführbar.
+- Die unterste Zeile nennt die Tasten, die zur aktuellen Lage passen; unbelegte Tasten verweisen auf die Übersicht.
 - `r` öffnet bei mehreren markierten Einträgen deren Namen als Liste in `nano`. Zeilenzahl, Namen, Duplikate und vorhandene Ziele werden vorab geprüft; bei einem Fehler ändert sich nichts. Tausch und Ketten sind möglich, `u` macht die ganze Aktion in einem Schritt rückgängig.
 - `Ctrl-P` sucht rekursiv nach Datei- und Ordnernamen, ohne externes Programm. Die Suche läuft im Hintergrund, folgt keinen Symlinks, überspringt unlesbare Ordner und zeigt höchstens 5.000 Treffer.
 - Beim Einfügen fragt ein Dialog bei gleichem Namen: überspringen, umbenennen oder ersetzen, jeweils auch für alle weiteren Konflikte. Ersetzte Einträge kommen zuerst in den Papierkorb und kehren zurück, wenn das Einfügen scheitert; `u` stellt den alten Zustand her.
@@ -12,6 +15,7 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 - Bildvorschau für PNG, JPEG, GIF (erstes Bild) und WebP als farbige Halbblöcke, im Hintergrund geladen und mit begrenztem Speicher.
 
 ### Geändert
+- Die Hilfe schließt mit `Esc`, `?` oder `F1` statt mit jeder beliebigen Taste, weil Tippen jetzt sucht.
 - Einfügen in einen anderen Ordner legt bei gleichem Namen nicht mehr ungefragt eine „(copy)“ an. Im selben Ordner bleibt es dabei.
 
 ### Behoben

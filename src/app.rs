@@ -11,8 +11,10 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::commands::{Menu, Run};
 use crate::fs_ops::{self, ArchiveDir, Entry, NameHits, Progress, RenameStep, TrashedItem};
 use crate::input::Key;
+use crate::intro::Intro;
 use crate::preview::Preview;
 use crate::width::truncate;
 
@@ -190,8 +192,10 @@ pub enum Mode {
     Input(Input),
     Confirm(Confirm),
     Conflict(Box<ConflictDialog>),
-    /// Hilfe mit der ersten sichtbaren Zeile.
-    Help(usize),
+    /// Durchsuchbare Übersicht aller Befehle.
+    Menu(Menu),
+    /// Einführung beim ersten Start.
+    Intro(Intro),
 }
 
 /// Kurzmeldung in der unteren Zeile.
@@ -213,8 +217,6 @@ type Stamp = (SystemTime, u64);
 const MAX_MOUNTS: usize = 4;
 /// Umfang der Undo-Historie.
 const MAX_UNDO: usize = 20;
-/// Anzahl der Hilfezeilen.
-pub const HELP_ROWS: usize = 33;
 /// Zeilen, um die `J`/`K` die Vorschau verschieben.
 const PREVIEW_STEP: usize = 5;
 
@@ -658,6 +660,7 @@ pub struct App {
     lookup: Option<Task>,
     undo: Vec<UndoEntry>,
     bulk_rename: Option<BulkRename>,
+    intro_marker: Option<PathBuf>,
     watch_stamp: Option<Stamp>,
     watch_check: Instant,
     pub home: Option<PathBuf>,
@@ -689,11 +692,20 @@ fn nearest_directory(path: &Path) -> PathBuf {
 }
 
 fn favorites_file() -> Option<PathBuf> {
+    config_file("favorites")
+}
+
+/// Merkt sich, dass die Einführung schon zu sehen war.
+pub fn intro_marker() -> Option<PathBuf> {
+    config_file("intro")
+}
+
+fn config_file(name: &str) -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|config| config.is_absolute())
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .map(|config| config.join("lumen/favorites"))
+        .map(|config| config.join("lumen").join(name))
 }
 
 /// Ein Pfad je Zeile, als rohe Bytes: Linux-Dateinamen sind nicht immer UTF-8.
@@ -879,6 +891,7 @@ impl App {
             lookup: None,
             undo: Vec::new(),
             bulk_rename: None,
+            intro_marker: None,
             watch_stamp: stamp_of(&cwd),
             watch_check: Instant::now(),
             home: env::var_os("HOME").map(PathBuf::from),
@@ -945,6 +958,11 @@ impl App {
 
     fn in_archive_mount(&self, path: &Path) -> bool {
         self.mount_of(path).is_some()
+    }
+
+    /// Zeigt die Liste gerade ein schreibgeschütztes Archiv?
+    pub fn is_read_only(&self) -> bool {
+        self.in_archive_mount(&self.cwd)
     }
 
     fn mount_archive(&mut self, archive: PathBuf) {
@@ -1646,17 +1664,13 @@ impl App {
                 }
             }
             Mode::Conflict(dialog) => self.handle_conflict(dialog, key),
-            Mode::Help(scroll) => {
-                // Pfeiltasten blättern, jede andere Taste schließt die Hilfe.
-                let last = HELP_ROWS.saturating_sub(self.rows);
-                let scroll = match key {
-                    Key::Down | Key::Char('j') => scroll + 1,
-                    Key::Up | Key::Char('k') => scroll.saturating_sub(1),
-                    Key::PageDown => scroll + self.rows,
-                    Key::PageUp => scroll.saturating_sub(self.rows),
-                    _ => return Action::Continue,
-                };
-                self.mode = Mode::Help(scroll.min(last));
+            Mode::Menu(menu) => return self.handle_menu(menu, key),
+            Mode::Intro(mut intro) => {
+                if intro.handle(key) {
+                    self.mode = Mode::Intro(intro);
+                } else {
+                    self.finish_intro();
+                }
             }
         }
         Action::Continue
@@ -1751,11 +1765,54 @@ impl App {
             Key::Char('n') => self.mode = Mode::Input(Input::new(InputKind::NewFile, "")),
             Key::Char('N') => self.mode = Mode::Input(Input::new(InputKind::NewDir, "")),
             Key::Char('/') => self.mode = Mode::Input(Input::new(InputKind::Filter, &self.filter)),
-            Key::Char('?') | Key::F(1) => self.mode = Mode::Help(0),
+            Key::Char('?') | Key::F(1) => self.mode = Mode::Menu(Menu::default()),
             Key::Esc => self.cancel(),
+            Key::Char(c) => self.info(format!(
+                "Die Taste „{c}“ hat hier keine Aufgabe – ? zeigt alle Befehle"
+            )),
             _ => {}
         }
         Action::Continue
+    }
+
+    fn handle_menu(&mut self, mut menu: Menu, key: Key) -> Action {
+        match key {
+            Key::Esc | Key::Ctrl('c') | Key::F(1) | Key::Char('?') => return Action::Continue,
+            Key::Enter => {
+                if let Some(command) = menu.commands().get(menu.selected) {
+                    return match command.run {
+                        Run::Press(key) => self.handle_normal(key),
+                        Run::Intro => {
+                            self.mode = Mode::Intro(Intro::new());
+                            Action::Continue
+                        }
+                    };
+                }
+            }
+            _ => menu.edit(key, self.rows.saturating_sub(4).max(1)),
+        }
+        self.mode = Mode::Menu(menu);
+        Action::Continue
+    }
+
+    /// Zeigt die Einführung, solange `marker` noch nicht existiert.
+    pub fn welcome(&mut self, marker: Option<PathBuf>) {
+        // Ohne Ablageort käme sie bei jedem Start wieder.
+        if marker.as_deref().is_some_and(|path| !fs_ops::exists(path)) {
+            self.mode = Mode::Intro(Intro::new());
+            self.intro_marker = marker;
+        }
+    }
+
+    fn finish_intro(&mut self) {
+        if let Some(marker) = self.intro_marker.take() {
+            // Scheitert das Merken, erscheint die Einführung nur noch einmal.
+            let _ = marker
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&marker, "gesehen\n"));
+        }
+        self.info("Viel Freude mit Lumen! ? zeigt jederzeit alle Befehle");
     }
 
     /// Esc im Normalmodus hebt der Reihe nach Filter, Markierung und Zwischenablage auf.
@@ -2141,10 +2198,11 @@ impl App {
         let count = count_label(paths.len());
         self.clipboard = Some(Clipboard { paths, cut });
         self.marks.clear();
-        self.info(format!(
-            "{count} {}",
-            if cut { "ausgeschnitten" } else { "kopiert" }
-        ));
+        self.info(if cut {
+            format!("{count} ausgeschnitten · p verschiebt in den geöffneten Ordner")
+        } else {
+            format!("{count} gemerkt · p fügt die Kopie im geöffneten Ordner ein")
+        });
     }
 
     fn paste(&mut self) {
@@ -2398,7 +2456,8 @@ impl App {
 
     /// Übernimmt Ergebnisse aller Hintergrundaufgaben; meldet, ob neu gezeichnet werden muss.
     pub fn poll_tasks(&mut self) -> bool {
-        let mut changed = self.poll_stats();
+        let mut changed = matches!(&self.mode, Mode::Intro(intro) if intro.is_animating());
+        changed |= self.poll_stats();
         changed |= self.poll_preview();
         for lookup in [false, true] {
             let slot = if lookup {
@@ -3686,24 +3745,76 @@ mod tests {
     }
 
     #[test]
-    fn help_scrolls_to_its_last_line_and_back() -> io::Result<()> {
+    fn menu_finds_and_runs_commands() -> io::Result<()> {
         let (_tmp, mut app) = setup()?;
-        app.set_rows(20);
-        press(&mut app, &[Key::Char('?'), Key::PageDown, Key::Down]);
-        assert!(matches!(app.mode, Mode::Help(scroll) if scroll == HELP_ROWS - 20));
-        press(&mut app, &[Key::PageUp]);
-        assert!(matches!(app.mode, Mode::Help(0)));
+        press(&mut app, &[Key::Char('?')]);
+        type_text(&mut app, "versteckte");
+        press(&mut app, &[Key::Enter]);
+        assert!(app.show_hidden && matches!(app.mode, Mode::Normal));
+
+        // Tippen führt nie einen Befehl aus, auch wenn der Buchstabe einer ist.
+        press(&mut app, &[Key::Char('?'), Key::Char('x'), Key::Char('q')]);
+        assert!(matches!(&app.mode, Mode::Menu(menu) if menu.query == "xq"));
+        press(&mut app, &[Key::Enter]);
+        assert!(
+            matches!(app.mode, Mode::Menu(_)),
+            "ohne Treffer passiert nichts"
+        );
+        press(&mut app, &[Key::Esc]);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(app.clipboard.is_none());
+
+        press(&mut app, &[Key::F(1)]);
+        type_text(&mut app, "beenden");
+        assert_eq!(app.handle_key(Key::Enter), Action::Quit);
+        press(&mut app, &[Key::Char('?')]);
+        type_text(&mut app, "einführung");
+        press(&mut app, &[Key::Enter]);
+        assert!(matches!(app.mode, Mode::Intro(_)));
+        Ok(())
+    }
+
+    /// Jede Taste der Übersicht muss im Normalmodus wirklich belegt sein.
+    #[test]
+    fn every_listed_command_exists() -> io::Result<()> {
+        for command in Menu::default().commands() {
+            let (_tmp, mut app) = setup()?;
+            if let Run::Press(key) = command.run {
+                app.handle_key(key);
+                assert!(
+                    !message(&app).contains("keine Aufgabe"),
+                    "{}",
+                    command.label
+                );
+            }
+        }
         Ok(())
     }
 
     #[test]
-    fn help_closes_on_any_key() -> io::Result<()> {
-        let (_tmp, mut app) = setup()?;
-        press(&mut app, &[Key::Char('?')]);
-        assert!(matches!(app.mode, Mode::Help(_)));
-        press(&mut app, &[Key::Char('x')]);
+    fn intro_is_shown_once() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        let marker = tmp.path().join("config/lumen/intro");
+        app.welcome(Some(marker.clone()));
+        assert!(matches!(app.mode, Mode::Intro(_)));
+        assert!(app.poll_tasks(), "der Schriftzug bewegt sich");
+        // Die Einführung nimmt Tasten entgegen, ohne Dateien anzufassen.
+        press(&mut app, &[Key::Enter, Key::Char('D'), Key::Down, Key::Esc]);
         assert!(matches!(app.mode, Mode::Normal));
-        assert!(app.clipboard.is_none());
+        assert_eq!(app.selected, 0);
+        assert!(marker.exists());
+        app.welcome(Some(marker));
+        assert!(matches!(app.mode, Mode::Normal));
+        app.welcome(None);
+        assert!(matches!(app.mode, Mode::Normal));
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_keys_point_to_the_command_list() -> io::Result<()> {
+        let (_tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('ö')]);
+        assert!(message(&app).contains("? zeigt alle Befehle"));
         Ok(())
     }
 

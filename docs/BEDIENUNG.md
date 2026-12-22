@@ -2,6 +2,14 @@
 
 Lumen ist auf direkte Bedienung ausgelegt: Die Dateiliste ist der Mittelpunkt, die Vorschau liefert Kontext, und die wichtigsten Aktionen sind mit einer Taste erreichbar.
 
+## Erste Schritte
+
+Beim ersten Start zeigt Lumen eine Einführung mit fünf kurzen Seiten. `Enter` blättert weiter, `←` zurück, `Esc` überspringt sie. Danach erscheint sie nicht mehr von selbst; über `?` und „Einführung ansehen“ lässt sie sich wieder öffnen. Gemerkt wird das in `$XDG_CONFIG_HOME/lumen/intro` oder `~/.config/lumen/intro`.
+
+Du musst dir nur `?` merken (oder `F1`): Es öffnet eine Übersicht aller Befehle, nach Themen sortiert. Tippe ein paar Buchstaben, etwa „kopieren“ oder „archiv“, wähle mit `↑` `↓` und führe den Befehl mit `Enter` direkt aus. Tippen löst dabei nie etwas aus. `Esc` schließt die Übersicht.
+
+Die unterste Zeile nennt die Tasten, die zur aktuellen Lage passen, zum Beispiel nach dem Kopieren „p hier einfügen“. Drückst du eine Taste ohne Aufgabe, verweist Lumen auf die Übersicht.
+
 ## Oberfläche
 
 - **Kopfzeile:** aktueller Pfad, aktiver Tab und Such-/Filterstatus.
@@ -9,7 +17,7 @@ Lumen ist auf direkte Bedienung ausgelegt: Die Dateiliste ist der Mittelpunkt, d
 - **Mitte:** Einträge des aktuellen Ordners. Ordner stehen zuerst; danach folgt natürliche Sortierung. Rekursive Ordnergrößen und Dateianzahlen sind standardmäßig deaktiviert. Mit `i` werden sie bei Bedarf berechnet; die Berechnung läuft im Hintergrund, Ergebnisse bleiben im Sitzungscache, bis `R` sie aktualisiert. Versteckte Dateien werden in der Statistik mitgezählt; Symlink-Ziele werden nicht verfolgt.
 - **Rechter Bereich:** Vorschau des markierten Eintrags.
 - **Statuszeile:** Anzahl/Status und Meldungen zu Aktionen.
-- **Eingabezeile:** Filter, neuer Name oder Umbenennung.
+- **Unterste Zeile:** passende Tasten, Meldungen, Rückfragen und Eingaben wie Filter oder neuer Name.
 
 Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals bleibt die Dateiliste im Fokus und die Vorschau wird ausgeblendet. Für die vollständige Oberfläche sind mindestens 90 Spalten sinnvoll; Truecolor und eine gut lesbare Monospace-Schrift werden empfohlen.
 
