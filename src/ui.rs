@@ -9,6 +9,7 @@ use crate::app::{
 use crate::fs_ops::{self, Entry};
 use crate::preview::Preview;
 use crate::render::{Buffer, Rect, Rgb, Style};
+use crate::syntax::{Span, Token};
 use crate::theme::{
     BASE, BLUE, CRUST, GREEN, LAVENDER, MANTLE, MAUVE, OVERLAY0, PEACH, PINK, RED, SUBTEXT0,
     SURFACE0, SURFACE1, SURFACE2, TEAL, TEXT, YELLOW, mix,
@@ -471,43 +472,75 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
                 draw_row(buf, inner, &line);
             }
         }
-        Preview::Structured { title, lines } | Preview::Metadata { title, lines } => {
+        Preview::Structured {
+            title,
+            lines,
+            spans,
+        } => {
             centered_note(buf, Rect { h: 1, ..inner }, title, muted);
-            let gutter = lines.len().to_string().len();
-            let text_x = inner.x + gutter + 2;
-            let text_width = inner.w.saturating_sub(gutter + 3);
-            for (index, line) in lines
-                .iter()
-                .enumerate()
-                .skip(scroll)
-                .take(inner.h.saturating_sub(1))
-            {
-                let y = inner.y + index - scroll + 1;
-                let number = format!("{:>gutter$}", index + 1);
-                let trimmed = line.trim_start();
-                let style = if index == 0 {
-                    Style::new(PEACH, BASE).bold()
-                } else if trimmed.starts_with('#')
-                    || trimmed.starts_with('{')
-                    || trimmed.starts_with('[')
-                {
-                    Style::new(LAVENDER, BASE)
-                } else {
-                    Style::new(TEXT, BASE)
-                };
-                buf.put_str(inner.x + 1, y, &number, Style::new(SURFACE2, BASE), gutter);
-                buf.put_str(text_x, y, line, style, text_width);
-            }
+            draw_lines(buf, below_title(inner), lines, spans, scroll);
         }
-        Preview::Text { lines } => {
-            let gutter = lines.len().to_string().len();
-            let text_x = inner.x + gutter + 2;
-            let text_width = inner.w.saturating_sub(gutter + 3);
-            for (index, line) in lines.iter().enumerate().skip(scroll).take(inner.h) {
-                let y = inner.y + index - scroll;
-                let number = format!("{:>gutter$}", index + 1);
-                buf.put_str(inner.x + 1, y, &number, Style::new(SURFACE2, BASE), gutter);
-                buf.put_str(text_x, y, line, Style::new(TEXT, BASE), text_width);
+        Preview::Metadata { title, lines } => {
+            centered_note(buf, Rect { h: 1, ..inner }, title, muted);
+            draw_lines(buf, below_title(inner), lines, &[], scroll);
+        }
+        Preview::Text { lines, spans } => draw_lines(buf, inner, lines, spans, scroll),
+    }
+}
+
+fn below_title(inner: Rect) -> Rect {
+    Rect {
+        y: inner.y + 1,
+        h: inner.h.saturating_sub(1),
+        ..inner
+    }
+}
+
+fn token_style(token: Token) -> Style {
+    let color = match token {
+        Token::Plain => TEXT,
+        Token::Keyword => MAUVE,
+        Token::Type => YELLOW,
+        Token::Function | Token::Tag => BLUE,
+        Token::String => GREEN,
+        Token::Number => PEACH,
+        Token::Comment => return Style::new(OVERLAY0, BASE).italic(),
+        Token::Meta => PINK,
+        Token::Key => LAVENDER,
+        Token::Heading => return Style::new(PEACH, BASE).bold(),
+        Token::Emphasis => return Style::new(RED, BASE).bold(),
+    };
+    Style::new(color, BASE)
+}
+
+/// Textzeilen mit Zeilennummern; ohne `spans` einfarbig.
+fn draw_lines(buf: &mut Buffer, area: Rect, lines: &[String], spans: &[Vec<Span>], scroll: usize) {
+    let gutter = lines.len().to_string().len();
+    let text_x = area.x + gutter + 2;
+    let text_width = area.w.saturating_sub(gutter + 3);
+    for (index, line) in lines.iter().enumerate().skip(scroll).take(area.h) {
+        let y = area.y + index - scroll;
+        let number = format!("{:>gutter$}", index + 1);
+        buf.put_str(area.x + 1, y, &number, Style::new(SURFACE2, BASE), gutter);
+        let Some(spans) = spans.get(index) else {
+            buf.put_str(text_x, y, line, Style::new(TEXT, BASE), text_width);
+            continue;
+        };
+        let (mut at, mut used) = (0, 0);
+        for (len, token) in spans {
+            let part = line.get(at..at + len).unwrap_or("");
+            at += len;
+            let written = buf.put_str(
+                text_x + used,
+                y,
+                part,
+                token_style(*token),
+                text_width - used,
+            );
+            used += written;
+            // Passt ein Abschnitt nicht ganz, darf danach nichts mehr folgen.
+            if written < str_width(part) || used >= text_width {
+                break;
             }
         }
     }

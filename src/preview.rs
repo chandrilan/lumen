@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::fs_ops::{self, Entry, Progress};
+use crate::syntax::{self, Language, Span};
 use crate::width::{str_width, truncate};
 
 const MAX_BYTES: u64 = 64 * 1024;
@@ -30,10 +31,13 @@ pub enum Preview {
     },
     Text {
         lines: Vec<String>,
+        /// Farbabschnitte je Zeile; leer bei unbekanntem Dateityp.
+        spans: Vec<Vec<Span>>,
     },
     Structured {
         title: String,
         lines: Vec<String>,
+        spans: Vec<Vec<Span>>,
     },
     Metadata {
         title: String,
@@ -54,7 +58,7 @@ impl Preview {
             Self::None | Self::Loading | Self::Empty | Self::Error(_) => 0,
             Self::Dir { entries, .. } => entries.len(),
             Self::Archive { entries, .. } => entries.len(),
-            Self::Text { lines } => lines.len(),
+            Self::Text { lines, .. } => lines.len(),
             // Diese Ansichten beginnen mit einer Titelzeile.
             Self::Structured { lines, .. }
             | Self::Metadata { lines, .. }
@@ -151,48 +155,36 @@ impl Preview {
             };
         }
         let text = decode(&buf, actual_len > MAX_BYTES);
-        match path
+        let extension = path
             .extension()
             .and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("json") => Self::Structured {
-                title: "JSON".to_owned(),
-                lines: pretty_json(&text)
-                    .unwrap_or_else(|| text.lines().take(MAX_LINES).map(str::to_owned).collect()),
-            },
-            Some("csv") => Self::Structured {
-                title: "CSV".to_owned(),
-                lines: format_delimited(&text, ','),
-            },
-            Some("tsv") => Self::Structured {
-                title: "TSV".to_owned(),
-                lines: format_delimited(&text, '\t'),
-            },
-            Some("toml") => Self::Structured {
-                title: "TOML".to_owned(),
-                lines: text
-                    .lines()
-                    .take(MAX_LINES)
-                    .map(|line| line.replace('\t', TAB))
-                    .collect(),
-            },
-            Some("yaml" | "yml") => Self::Structured {
-                title: "YAML".to_owned(),
-                lines: text
-                    .lines()
-                    .take(MAX_LINES)
-                    .map(|line| line.replace('\t', TAB))
-                    .collect(),
-            },
-            _ => {
-                let lines = text
-                    .lines()
-                    .take(MAX_LINES)
-                    .map(|line| line.replace('\t', TAB))
-                    .collect();
-                Self::Text { lines }
+            .map(str::to_ascii_lowercase);
+        let plain = || -> Vec<String> {
+            text.lines()
+                .take(MAX_LINES)
+                .map(|line| line.replace('\t', TAB))
+                .collect()
+        };
+        let (title, lines) = match extension.as_deref() {
+            Some("json") => ("JSON", pretty_json(&text).unwrap_or_else(plain)),
+            Some("csv") => ("CSV", format_delimited(&text, ',')),
+            Some("tsv") => ("TSV", format_delimited(&text, '\t')),
+            Some("toml") => ("TOML", plain()),
+            Some("yaml" | "yml") => ("YAML", plain()),
+            _ => ("", plain()),
+        };
+        // Höchstens 400 Zeilen aus 64 KiB: Das dauert weit unter einer Millisekunde
+        // und braucht deshalb keinen Hintergrund-Thread.
+        let spans = Language::detect(path, lines.first().map_or("", String::as_str))
+            .map(|language| syntax::highlight(language, &lines))
+            .unwrap_or_default();
+        if title.is_empty() {
+            Self::Text { lines, spans }
+        } else {
+            Self::Structured {
+                title: title.to_owned(),
+                lines,
+                spans,
             }
         }
     }
@@ -468,8 +460,24 @@ mod tests {
         let file = tmp.path().join("a.txt");
         fs::write(&file, "eins\n\tzwei\r\ndrei")?;
         match Preview::load(&file, false) {
-            Preview::Text { lines } => assert_eq!(lines, ["eins", "    zwei", "drei"]),
+            Preview::Text { lines, .. } => assert_eq!(lines, ["eins", "    zwei", "drei"]),
             other => panic!("unerwartet: {other:?}"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn known_types_are_colored_and_unknown_ones_stay_plain() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        for (name, colored) in [("a.rs", true), ("a.txt", false), ("a.json", true)] {
+            let file = tmp.path().join(name);
+            fs::write(&file, "{\"a\": 1}\n\tfn")?;
+            let (Preview::Text { lines, spans } | Preview::Structured { lines, spans, .. }) =
+                Preview::load(&file, false)
+            else {
+                panic!("{name}: keine Textvorschau");
+            };
+            assert_eq!(spans.len(), if colored { lines.len() } else { 0 }, "{name}");
         }
         Ok(())
     }
@@ -538,7 +546,7 @@ mod tests {
         content.push_str(&"ä".repeat(40_000));
         fs::write(&file, content)?;
         match Preview::load(&file, false) {
-            Preview::Text { lines } => {
+            Preview::Text { lines, .. } => {
                 assert_eq!(lines.len(), 1);
                 assert!(lines.iter().all(|line| !line.contains('\u{FFFD}')));
             }

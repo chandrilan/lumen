@@ -37,6 +37,7 @@ Crossterm events
 | `app.rs` | Zustandsautomat, Navigation (einschließlich Pfadsprung), Auswahl und Aktionen |
 | `fs_ops.rs` | Verzeichnisauflistung, Sortierung und Dateioperationen |
 | `preview.rs` | Begrenzte Datei- und Ordnervorschau |
+| `syntax.rs` | Zeilenweiser Syntaxfärber für die Textvorschau |
 | `ui.rs` | Layout und Zeichnen der Oberflächenbereiche |
 | `render.rs` | Zellpuffer, Grapheme und differenzielle ANSI-Ausgabe |
 | `width.rs` | Unicode-Zellbreiten und graphem-sicheres Abschneiden |
@@ -58,6 +59,20 @@ Die Ereignisschleife ruft regelmäßig `App::poll_tasks` auf und übernimmt Erge
 Die UI zeichnet zunächst in einen speicherinternen Zellpuffer. Der Renderer vergleicht den neuen Frame mit dem vorherigen und sendet nur veränderte Zellen. Zusammenhängende Änderungen teilen Cursorbewegungen. Wenn verfügbar, wird synchronisiertes Update verwendet, um sichtbares Flackern zu reduzieren.
 
 Graphemcluster werden als Einheiten verarbeitet. Breite Zeichen belegen zwei Terminalzellen; die zweite Zelle wird intern als Fortsetzung markiert. Überschreiben einer Hälfte bereinigt die andere Hälfte, um Artefakte zu vermeiden.
+
+## Syntaxfarben
+
+`syntax.rs` ist eine eigene, kleine Lösung ohne Abhängigkeit. Verglichen wurde sie mit `syntect` 5 (reine Rust-Variante, MIT):
+
+| | eigene Lösung | `syntect` |
+| --- | --- | --- |
+| Binärgröße | + 0,08 MB | + 2,3 MB (Lumen 1.3.0 insgesamt: 1,07 MB) |
+| Zusätzliche Crates | keine | über 40, lizenzrechtlich zulässig |
+| Laden der Regeln beim Start | entfällt | rund 1 ms |
+| Erste Datei mit 400 Zeilen | 0,17 ms | 68 ms, danach 19 ms |
+| TypeScript, TOML | ja | nicht im Standardsatz |
+
+Dafür ist die eigene Lösung ungenauer: Sie erkennt Wörter und Zeichenketten, keine Grammatik. Für eine Vorschau reicht das. Der Aufwand wächst linear mit dem Text, und pro Zeile werden höchstens 4 KiB untersucht; deshalb läuft das Färben direkt beim Laden der Vorschau.
 
 ## Dateisystem-Sicherheitsinvarianten
 

@@ -5,6 +5,7 @@ mod fs_ops;
 mod input;
 mod preview;
 mod render;
+mod syntax;
 mod term;
 mod theme;
 mod ui;
