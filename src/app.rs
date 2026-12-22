@@ -586,7 +586,7 @@ impl Drop for StatsWorker {
     }
 }
 
-/// Erzeugt eine Vorschau, die ein externes Programm benötigt.
+/// Erzeugt eine Vorschau, die ein externes Programm benötigt oder ein Bild dekodiert.
 #[derive(Debug)]
 struct PreviewWorker {
     path: PathBuf,
@@ -649,6 +649,8 @@ pub struct App {
     /// Erste sichtbare Zeile der Vorschau.
     pub preview_scroll: usize,
     preview_path: Option<PathBuf>,
+    /// Stand der Datei, zu dem die Vorschau gehört.
+    preview_stamp: Option<(Option<SystemTime>, u64)>,
     preview_worker: Option<PreviewWorker>,
     /// Laufende Operation, die Dateien verändert.
     background: Option<Task>,
@@ -871,6 +873,7 @@ impl App {
             preview: Preview::None,
             preview_scroll: 0,
             preview_path: None,
+            preview_stamp: None,
             preview_worker: None,
             background: None,
             lookup: None,
@@ -1236,6 +1239,13 @@ impl App {
         if !same {
             self.preview_scroll = 0;
             self.preview_path = Some(entry.path.clone());
+        }
+        let stamp = Some((entry.modified, entry.size));
+        let unchanged = same && self.preview_stamp == stamp;
+        self.preview_stamp = stamp;
+        // Ein unverändertes Bild muss nicht bei jedem Neuladen neu dekodiert werden.
+        if unchanged && matches!(self.preview, Preview::Image(_)) {
+            return;
         }
         if Preview::is_slow(&entry) {
             // Beim Neuladen bleibt die bisherige Vorschau bis zur neuen stehen.

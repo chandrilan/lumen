@@ -7,6 +7,7 @@ use crate::app::{
     App, Confirm, ConflictDialog, HELP_ROWS, Input, InputKind, Mode, SearchKind, count_label,
 };
 use crate::fs_ops::{self, Entry};
+use crate::image::Picture;
 use crate::preview::Preview;
 use crate::render::{Buffer, Rect, Rgb, Style};
 use crate::syntax::{Span, Token};
@@ -426,6 +427,12 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
                 muted,
             );
         }
+        Preview::Image(picture) => {
+            let (width, height) = picture.size;
+            let title = format!("{} · {width}×{height}", picture.format);
+            centered_note(buf, Rect { h: 1, ..inner }, &title, muted);
+            draw_picture(buf, below_title(inner), picture);
+        }
         Preview::Loading => centered_note(buf, inner, "Vorschau wird geladen …", muted),
         Preview::Hex { lines, size } => {
             let title = format!("Hexdump · {}", fs_ops::human_size(*size));
@@ -493,6 +500,20 @@ fn below_title(inner: Rect) -> Rect {
         y: inner.y + 1,
         h: inner.h.saturating_sub(1),
         ..inner
+    }
+}
+
+/// Zwei Bildpunkte je Zelle: oben die Schriftfarbe von `▀`, unten der Hintergrund.
+fn draw_picture(buf: &mut Buffer, area: Rect, picture: &Picture) {
+    let (width, height, pixels) = picture.scaled(area.w, area.h * 2);
+    let left = area.x + (area.w - width) / 2;
+    let top = area.y + (area.h - height.div_ceil(2)) / 2;
+    for (index, upper) in pixels.iter().enumerate() {
+        let (x, y) = (index % width, index / width);
+        if y % 2 == 0 {
+            let lower = pixels.get(index + width).copied().unwrap_or(BASE);
+            buf.put_char(left + x, top + y / 2, '▀', Style::new(*upper, lower));
+        }
     }
 }
 
@@ -1060,6 +1081,35 @@ mod tests {
                 assert!(text.contains(label), "{width}x{height}: {label}\n{text}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn pictures_are_drawn_with_half_blocks_and_leave_nothing_behind() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        fs::write(
+            tmp.path().join("a.png"),
+            include_bytes!("../tests/fixtures/transparent.png"),
+        )?;
+        fs::write(tmp.path().join("b.png"), "kein Bild")?;
+        let mut app = App::new(tmp.path())?;
+        let wait = |app: &mut App| {
+            while matches!(app.preview, Preview::Loading) {
+                app.poll_tasks();
+            }
+        };
+        wait(&mut app);
+        for (width, height) in [(80, 24), (50, 8), (200, 50)] {
+            let text = rendered(&app, width, height).join("\n");
+            assert!(text.contains("PNG · 16×8"), "{text}");
+            let blocks = text.matches('▀').count();
+            // 16×8 Bildpunkte füllen 16×4 Zellen; bei 50×8 bleiben zwei Zeilen.
+            assert_eq!(blocks, if height == 8 { 8 * 2 } else { 16 * 4 }, "{text}");
+        }
+        app.handle_key(Key::Down);
+        wait(&mut app);
+        let text = rendered(&app, 80, 24).join("\n");
+        assert!(text.contains("Kein lesbares Bild") && !text.contains('▀'));
         Ok(())
     }
 

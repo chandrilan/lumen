@@ -2,6 +2,7 @@
 
 mod app;
 mod fs_ops;
+mod image;
 mod input;
 mod preview;
 mod render;

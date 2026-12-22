@@ -26,6 +26,7 @@ Dateinamen sind nicht vertrauenswürdige Eingabedaten. Die UI rendert Steuerzeic
 - Ein Copy-then-Remove über Dateisystemgrenzen ist keine einzelne atomare Transaktion.
 - Rückgängig machen (`u`) gilt nur für Umbenennen, Verschieben, Ersetzen und Papierkorb-Aktionen der laufenden Sitzung.
 - Abgebrochene Kopien werden entfernt. Das endgültige Löschen eines einzelnen Ordners und Schritte des privilegierten Helfers werden nicht unterbrochen; beim Entpacken bleiben bereits geschriebene Dateien erhalten.
+- Bilder werden mit reinen Rust-Decodern gelesen; Dateigröße, Abmessungen und Speicher sind begrenzt.
 - Die Vorschau ist bewusst klein und kein sicherer Parser für beliebige Dokumentformate.
 - Archivdateien werden vor der Extraktion auf absolute Pfade, Traversal-Komponenten, doppelte normalisierte Pfade, Links und Spezialdateien geprüft. Auch Symlinks in allen Zielpfad-Komponenten werden abgewiesen. Extraktionen sind auf 100.000 Einträge und 2 GiB entpackte Daten begrenzt. Virtuelle Archivansichten liegen in privaten temporären Verzeichnissen, deren Dateien und Verzeichnisse schreibgeschützt sind; die Verzeichnisrechte werden beim Aufräumen wiederhergestellt.
 - Der externe Desktop-Handler, GIO und das Terminal selbst liegen außerhalb der Vertrauens- und Kontrollgrenze von Lumen.

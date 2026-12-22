@@ -9,6 +9,7 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 - `Ctrl-P` sucht rekursiv nach Datei- und Ordnernamen, ohne externes Programm. Die Suche läuft im Hintergrund, folgt keinen Symlinks, überspringt unlesbare Ordner und zeigt höchstens 5.000 Treffer.
 - Beim Einfügen fragt ein Dialog bei gleichem Namen: überspringen, umbenennen oder ersetzen, jeweils auch für alle weiteren Konflikte. Ersetzte Einträge kommen zuerst in den Papierkorb und kehren zurück, wenn das Einfügen scheitert; `u` stellt den alten Zustand her.
 - Syntaxfarben in der Textvorschau für Rust, Python, JavaScript/TypeScript, Shell, C/C++, HTML/CSS, JSON, TOML, YAML und Markdown.
+- Bildvorschau für PNG, JPEG, GIF (erstes Bild) und WebP als farbige Halbblöcke, im Hintergrund geladen und mit begrenztem Speicher.
 
 ### Geändert
 - Einfügen in einen anderen Ordner legt bei gleichem Namen nicht mehr ungefragt eine „(copy)“ an. Im selben Ordner bleibt es dabei.

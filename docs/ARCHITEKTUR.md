@@ -37,6 +37,7 @@ Crossterm events
 | `app.rs` | Zustandsautomat, Navigation (einschließlich Pfadsprung), Auswahl und Aktionen |
 | `fs_ops.rs` | Verzeichnisauflistung, Sortierung und Dateioperationen |
 | `preview.rs` | Begrenzte Datei- und Ordnervorschau |
+| `image.rs` | Begrenztes Dekodieren und Verkleinern für die Bildvorschau |
 | `syntax.rs` | Zeilenweiser Syntaxfärber für die Textvorschau |
 | `ui.rs` | Layout und Zeichnen der Oberflächenbereiche |
 | `render.rs` | Zellpuffer, Grapheme und differenzielle ANSI-Ausgabe |
@@ -50,7 +51,7 @@ Die Ereignisschleife ruft regelmäßig `App::poll_tasks` auf und übernimmt Erge
 
 - **Dateioperation:** höchstens eine verändernde Operation gleichzeitig (`background`).
 - **Lesende Aufgabe:** Inhaltssuche, Namenssuche oder Öffnen eines Archivs, auch neben einer Dateioperation (`lookup`).
-- **Ordnerstatistik** und **externe Vorschauen** laufen getrennt und enden, sobald sie nicht mehr gebraucht werden.
+- **Ordnerstatistik** sowie **externe Vorschauen und Bilder** laufen getrennt und enden, sobald sie nicht mehr gebraucht werden.
 
 `fs_ops::Progress` trägt Abbruchsignal und Bytezähler. Die Namenssuche (`search_names`) läuft im eigenen Prozess; muss der privilegierte Helfer einspringen, erkennt er einen Abbruch am Schließen seiner Standardeingabe, weil sich ein sudo-Prozess nicht direkt beenden lässt. Beim Beenden wartet Lumen auf die Dateioperation, damit sie ihre temporären Dateien entfernt.
 
@@ -74,6 +75,14 @@ Graphemcluster werden als Einheiten verarbeitet. Breite Zeichen belegen zwei Ter
 
 Dafür ist die eigene Lösung ungenauer: Sie erkennt Wörter und Zeichenketten, keine Grammatik. Für eine Vorschau reicht das. Der Aufwand wächst linear mit dem Text, und pro Zeile werden höchstens 4 KiB untersucht; deshalb läuft das Färben direkt beim Laden der Vorschau.
 
+## Bildvorschau
+
+Bilder werden als `▀` in den vorhandenen Zellpuffer gezeichnet: Die Schriftfarbe ist der obere, der Hintergrund der untere Bildpunkt. Damit gelten Diff-Ausgabe und Neuzeichnen wie für Text, und es bleiben keine Bildreste zurück. Kitty- und Sixel-Grafik fehlen bewusst: Ob ein Terminal sie versteht, lässt sich hinter tmux oder ssh nicht zuverlässig erkennen, und die Bilder liegen außerhalb des Zellpuffers.
+
+`Picture` behält eine auf höchstens 1024 Bildpunkte Seitenlänge verkleinerte Fassung; daraus entsteht bei jeder Fenstergröße die Anzeige. Abmessungen werden geprüft, bevor Speicher angefordert wird, und es wird immer nur ein Bild gleichzeitig dekodiert. Gemessen wurden kurzzeitig rund 150 MB für ein JPEG mit 48 Megapixeln und 290 MB, wenn es progressiv gespeichert ist; danach sind es wieder unter 10 MB.
+
+Verwendet werden die Decoder `png`, `zune-jpeg`, `gif` und `image-webp` direkt (zusammen rund 0,76 MB, MIT oder Apache-2.0). Das Sammelpaket `image` wäre größer (rund 1,03 MB) und verlangt in der aktuellen Version Rust 1.88.
+
 ## Dateisystem-Sicherheitsinvarianten
 
 - Ziele werden nicht still überschrieben. Konflikte beim Einfügen klärt `ConflictDialog`, bevor die Operation startet. Beim Ersetzen legt `set_aside` den Vorgänger in einen Papierkorb desselben Laufwerks, `place` holt ihn bei Fehler oder Abbruch zurück. Alles Weitere veröffentlicht ohne Überschreiben, auch wenn ein Ziel erst später entsteht.
@@ -89,6 +98,6 @@ Dafür ist die eigene Lösung ungenauer: Sie erkennt Wörter und Zeichenketten, 
 
 ## Bewusste Grenzen
 
-Lumen ist ein fokussierter Dateimanager, kein Desktop-Dateibrowser mit eingebettetem Editor. Es gibt keine dauerhafte Sitzungsdatenbank, keinen Netzwerk-Dateisystem-Client und keine Bildvorschau. Inhaltssuche, Archive und Medien-Metadaten nutzen externe Programme; andere Dateien werden über `xdg-open` geöffnet.
+Lumen ist ein fokussierter Dateimanager, kein Desktop-Dateibrowser mit eingebettetem Editor. Es gibt keine dauerhafte Sitzungsdatenbank, keinen Netzwerk-Dateisystem-Client und keine Bildvorschau in voller Auflösung. Inhaltssuche, Archive und Medien-Metadaten nutzen externe Programme; andere Dateien werden über `xdg-open` geöffnet.
 
 Diese Grenzen halten den Kern klein und reduzieren zusätzliche Fehlerquellen. Neue Funktionen sollten einen klaren Bediennutzen haben, die Dateisystem-Sicherheitsinvarianten erhalten und ohne unnötige Hintergrundaktivität auskommen.

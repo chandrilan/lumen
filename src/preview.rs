@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::fs_ops::{self, Entry, Progress};
+use crate::image::{self, Picture};
 use crate::syntax::{self, Language, Span};
 use crate::width::{str_width, truncate};
 
@@ -47,6 +48,7 @@ pub enum Preview {
         lines: Vec<String>,
         size: u64,
     },
+    Image(Picture),
     Empty,
     Error(String),
 }
@@ -55,7 +57,7 @@ impl Preview {
     /// Zeilenzahl für das Verschieben der Vorschau.
     pub fn len(&self) -> usize {
         match self {
-            Self::None | Self::Loading | Self::Empty | Self::Error(_) => 0,
+            Self::None | Self::Loading | Self::Image(_) | Self::Empty | Self::Error(_) => 0,
             Self::Dir { entries, .. } => entries.len(),
             Self::Archive { entries, .. } => entries.len(),
             Self::Text { lines, .. } => lines.len(),
@@ -66,14 +68,17 @@ impl Preview {
         }
     }
 
-    /// Benötigt die Vorschau ein externes Programm? Dann kann sie spürbar
+    /// Benötigt die Vorschau ein externes Programm oder muss ein Bild dekodiert
+    /// werden? Dann kann sie spürbar
     /// dauern und darf die Oberfläche nicht aufhalten.
     pub fn is_slow(entry: &Entry) -> bool {
         !entry.is_dir
             && !entry.is_broken
             && entry.size > 0
             && entry.mode & 0o170000 == 0o100000
-            && (fs_ops::archive_kind(&entry.path).is_some() || metadata_tool(&entry.path).is_some())
+            && (fs_ops::archive_kind(&entry.path).is_some()
+                || image::is_image(&entry.path)
+                || metadata_tool(&entry.path).is_some())
     }
 
     /// Lädt die Vorschau direkt aus den Metadaten eines Verzeichniseintrags.
@@ -91,6 +96,8 @@ impl Preview {
             Self::load_archive(&entry.path, progress)
         } else if entry.size == 0 {
             Self::Empty
+        } else if image::is_image(&entry.path) {
+            Self::load_image(&entry.path, entry.size, progress)
         } else {
             Self::load_text(&entry.path, entry.size, progress)
         }
@@ -112,6 +119,8 @@ impl Preview {
             Self::load_archive(path, &Progress::default())
         } else if meta.len() == 0 {
             Self::Empty
+        } else if image::is_image(path) {
+            Self::load_image(path, meta.len(), &Progress::default())
         } else {
             Self::load_text(path, meta.len(), &Progress::default())
         }
@@ -138,6 +147,10 @@ impl Preview {
             }
             Err(error) => Self::Error(fs_ops::describe(&error)),
         }
+    }
+
+    fn load_image(path: &Path, size: u64, progress: &Progress) -> Self {
+        Picture::load(path, size, progress).map_or_else(Self::Error, Self::Image)
     }
 
     fn load_text(path: &Path, len: u64, progress: &Progress) -> Self {
