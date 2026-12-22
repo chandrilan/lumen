@@ -735,7 +735,7 @@ fn draw_help(buf: &mut Buffer, scroll: usize) {
         ("a", "Alle markieren"),
         ("y  x  p", "Kopieren · Ausschneiden · Einfügen"),
         ("d  D", "Papierkorb · Endgültig löschen"),
-        ("r  F2", "Umbenennen"),
+        ("r  F2", "Umbenennen (mehrere Markierte als Liste in nano)"),
         ("m", "Unix-Berechtigungen bearbeiten (Oktalmodus)"),
         ("Ctrl-X", "Laufende Hintergrundoperation abbrechen"),
         ("n  N", "Neue Datei · Neuer Ordner"),

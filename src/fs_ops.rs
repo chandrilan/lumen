@@ -1,7 +1,7 @@
 //! Dateisystem: Verzeichnisse lesen, sortieren, kopieren, verschieben, löschen.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
@@ -20,6 +20,9 @@ static ADMIN_SESSION: AtomicBool = AtomicBool::new(false);
 
 /// Kopierblock zwischen zwei Abbruchprüfungen.
 const COPY_CHUNK: u64 = 16 * 1024 * 1024;
+
+/// Längster Dateiname unter Linux.
+const MAX_NAME_BYTES: usize = 255;
 
 /// Abbruchsignal und Bytezähler einer laufenden Operation.
 #[derive(Debug, Default)]
@@ -1346,6 +1349,10 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         Err("Name darf kein „/“ enthalten".to_owned())
     } else if name == "." || name == ".." {
         Err("Ungültiger Name".to_owned())
+    } else if name.len() > MAX_NAME_BYTES {
+        Err(format!(
+            "Name ist zu lang (höchstens {MAX_NAME_BYTES} Byte)"
+        ))
     } else {
         Ok(())
     }
@@ -1548,6 +1555,169 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
         }
         result => result,
     }
+}
+
+/// Namen aller Einträge eines Ordners einschließlich der versteckten.
+pub fn names_in(dir: &Path) -> io::Result<HashSet<OsString>> {
+    match fs::read_dir(dir) {
+        Ok(items) => Ok(items.flatten().map(|item| item.file_name()).collect()),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
+            Ok(read_dir(dir, true)?
+                .iter()
+                .filter_map(|entry| entry.path.file_name().map(OsStr::to_os_string))
+                .collect())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Eine einzelne Umbenennung: bisheriger und neuer Pfad.
+pub type RenameStep = (PathBuf, PathBuf);
+
+/// Belegte Namen je Ordner, damit jeder Ordner nur einmal gelesen wird.
+#[derive(Debug, Default)]
+struct Occupied(HashMap<PathBuf, HashSet<OsString>>);
+
+impl Occupied {
+    /// `exists` allein reicht nicht: In geschützten Ordnern sieht nur die
+    /// Auflistung über die Admin-Sitzung alle Einträge.
+    fn contains(&mut self, path: &Path) -> bool {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return true;
+        };
+        let names = self
+            .0
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| names_in(dir).unwrap_or_default());
+        names.contains(name) || exists(path)
+    }
+}
+
+/// Prüft eine Sammel-Umbenennung vollständig und ordnet sie so, dass die
+/// Schritte nacheinander ausführbar sind. Dabei wird nichts verändert.
+///
+/// Ketten (a→b, b→c) laufen von hinten nach vorn, Kreise (a→b, b→a) über einen
+/// Zwischennamen. Inhalte eines Ordners kommen vor dem Ordner selbst an die Reihe.
+pub fn plan_renames(sources: &[PathBuf], names: &[String]) -> Result<Vec<RenameStep>, String> {
+    if sources.len() != names.len() {
+        return Err(format!(
+            "{} Namen erwartet, {} gefunden",
+            sources.len(),
+            names.len()
+        ));
+    }
+    let mut occupied = Occupied::default();
+    let mut targets = HashSet::new();
+    // Nach Pfadtiefe gruppiert: Die tiefsten Einträge werden zuerst umbenannt.
+    let mut levels: BTreeMap<usize, Vec<RenameStep>> = BTreeMap::new();
+    for (index, (source, name)) in sources.iter().zip(names).enumerate() {
+        validate_name(name).map_err(|reason| format!("Zeile {}: {reason}", index + 1))?;
+        if name.contains(['\n', '\r']) {
+            return Err(format!(
+                "Zeile {}: Name darf keinen Zeilenumbruch enthalten",
+                index + 1
+            ));
+        }
+        if !occupied.contains(source) {
+            return Err(format!("„{}“ existiert nicht mehr", path_name(source)));
+        }
+        let target = source.with_file_name(name);
+        if !targets.insert(target.clone()) {
+            return Err(format!("Zeile {}: „{name}“ kommt doppelt vor", index + 1));
+        }
+        if *source != target {
+            levels
+                .entry(source.components().count())
+                .or_default()
+                .push((source.clone(), target));
+        }
+    }
+    let moving: HashSet<&Path> = levels
+        .values()
+        .flatten()
+        .map(|(from, _)| from.as_path())
+        .collect();
+    for (_, to) in levels.values().flatten() {
+        if !moving.contains(to.as_path()) && occupied.contains(to) {
+            return Err(format!("„{}“ existiert bereits", path_name(to)));
+        }
+    }
+    let mut steps = Vec::new();
+    for level in levels.values().rev() {
+        order_renames(level, &mut occupied, &mut steps);
+    }
+    Ok(steps)
+}
+
+/// Ordnet Umbenennungen mit eindeutigen Quellen und Zielen.
+fn order_renames(level: &[RenameStep], occupied: &mut Occupied, steps: &mut Vec<RenameStep>) {
+    let by_source: HashMap<&Path, &RenameStep> =
+        level.iter().map(|step| (step.0.as_path(), step)).collect();
+    let mut done: HashSet<&Path> = HashSet::new();
+    for first in level {
+        // Der Kette folgen, bis ein Ziel frei ist oder sich der Kreis schließt.
+        let mut chain: Vec<&RenameStep> = Vec::new();
+        let mut next = Some(first);
+        while let Some(step) = next.filter(|step| done.insert(step.0.as_path())) {
+            chain.push(step);
+            next = by_source.get(step.1.as_path()).copied();
+        }
+        let is_cycle = chain.last().is_some_and(|last| last.1 == first.0);
+        if is_cycle {
+            let parked = (0u32..)
+                .map(|n| {
+                    let name = format!(".lumen-rename-{}-{n}", std::process::id());
+                    first.0.with_file_name(name)
+                })
+                .find(|path| !occupied.contains(path))
+                .unwrap_or_else(|| first.0.with_file_name(".lumen-rename"));
+            steps.push((first.0.clone(), parked.clone()));
+            steps.extend(chain.iter().skip(1).rev().map(|step| (*step).clone()));
+            steps.push((parked, first.1.clone()));
+        } else {
+            steps.extend(chain.iter().rev().map(|step| (*step).clone()));
+        }
+    }
+}
+
+/// Führt alle Umbenennungen aus oder keine: Bei einem Fehler oder Abbruch
+/// werden die bereits erledigten zurückgenommen.
+pub fn rename_all(steps: &[RenameStep], progress: &Progress) -> io::Result<()> {
+    for (index, (from, to)) in steps.iter().enumerate() {
+        let Err(error) = progress.check().and_then(|()| rename(from, to)) else {
+            continue;
+        };
+        let stuck: Vec<String> = steps
+            .iter()
+            .take(index)
+            .rev()
+            .filter(|(from, to)| rename(to, from).is_err())
+            .map(|(_, to)| format!("„{}“", path_name(to)))
+            .collect();
+        if stuck.is_empty() && error.kind() == ErrorKind::Interrupted {
+            return Err(error);
+        }
+        let mut text = format!("„{}“: {}", path_name(from), describe(&error));
+        if stuck.is_empty() {
+            text.push_str(" – nichts umbenannt");
+        } else {
+            text.push_str(&format!(
+                " – nicht zurückgenommen werden konnte: {}",
+                stuck.join(", ")
+            ));
+        }
+        return Err(io::Error::other(text));
+    }
+    Ok(())
+}
+
+/// Dieselben Schritte rückwärts.
+pub fn reversed_renames(steps: &[RenameStep]) -> Vec<RenameStep> {
+    steps
+        .iter()
+        .rev()
+        .map(|(from, to)| (to.clone(), from.clone()))
+        .collect()
 }
 
 /// Freier Zielpfad in `dir`: bei Namenskonflikt `name (copy)`, `name (copy 2)` …
@@ -2803,6 +2973,90 @@ mod tests {
         let c = tmp.path().join("c");
         rename(&a, &c)?;
         assert!(!exists(&a) && exists(&c));
+        Ok(())
+    }
+
+    /// Legt Dateien an, deren Inhalt ihr Name ist, und plant deren Umbenennung.
+    fn rename_plan(
+        dir: &Path,
+        pairs: &[(&str, &str)],
+    ) -> io::Result<Result<Vec<RenameStep>, String>> {
+        let sources: Vec<PathBuf> = pairs.iter().map(|(from, _)| dir.join(from)).collect();
+        for (path, (name, _)) in sources.iter().zip(pairs) {
+            if !exists(path) {
+                fs::write(path, name)?;
+            }
+        }
+        let names: Vec<String> = pairs.iter().map(|(_, to)| (*to).to_owned()).collect();
+        Ok(plan_renames(&sources, &names))
+    }
+
+    #[test]
+    fn bulk_rename_handles_chains_cycles_and_nested_entries() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let dir = tmp.path();
+        fs::create_dir(dir.join("d"))?;
+        let pairs = [
+            ("a", "b"),
+            ("b", "c"),
+            ("c", "a"),
+            ("k1", "k2"),
+            ("k2", "k3"),
+            ("bleibt", "bleibt"),
+            ("d", "e"),
+            ("d/x", "y"),
+            ("d/y", "x"),
+        ];
+        let steps = rename_plan(dir, &pairs)?.map_err(io::Error::other)?;
+        rename_all(&steps, &Progress::default())?;
+        for (name, content) in [
+            ("b", "a"),
+            ("c", "b"),
+            ("a", "c"),
+            ("k2", "k1"),
+            ("k3", "k2"),
+            ("bleibt", "bleibt"),
+            ("e/y", "d/x"),
+            ("e/x", "d/y"),
+        ] {
+            assert_eq!(fs::read_to_string(dir.join(name))?, content, "{name}");
+        }
+        assert_eq!(names_in(dir)?.len(), 7);
+        rename_all(&reversed_renames(&steps), &Progress::default())?;
+        for (name, _) in pairs.iter().filter(|(name, _)| *name != "d") {
+            assert_eq!(fs::read_to_string(dir.join(name))?, *name);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_rename_rolls_back_when_a_target_appears_or_it_is_cancelled() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let dir = tmp.path();
+        let steps =
+            rename_plan(dir, &[("a", "b"), ("b", "a"), ("c", "neu")])?.map_err(io::Error::other)?;
+        // Nach der Prüfung belegt ein anderes Programm das letzte Ziel.
+        fs::write(dir.join("neu"), "fremd")?;
+        let error = rename_all(&steps, &Progress::default()).expect_err("Ziel ist belegt");
+        assert!(error.to_string().contains("nichts umbenannt"), "{error}");
+        let cancelled = Progress::default();
+        cancelled.cancel();
+        assert!(rename_all(&steps, &cancelled).is_err());
+        for (name, content) in [("a", "a"), ("b", "b"), ("c", "c"), ("neu", "fremd")] {
+            assert_eq!(fs::read_to_string(dir.join(name))?, content);
+        }
+        assert_eq!(names_in(dir)?.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_rename_checks_missing_sources_and_broken_links() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let dir = tmp.path();
+        assert!(plan_renames(&[dir.join("weg")], &["neu".to_owned()]).is_err());
+        // Auch ein Symlink ins Leere belegt seinen Namen.
+        symlink("nirgendwo", dir.join("link"))?;
+        assert!(rename_plan(dir, &[("a", "link")])?.is_err());
         Ok(())
     }
 

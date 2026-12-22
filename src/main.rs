@@ -144,6 +144,11 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
                         screen.invalidate();
                         app.refresh_after_external();
                     }
+                    Action::EditNames(path) => {
+                        let edited = term.run_nano_names(&path);
+                        screen.invalidate();
+                        app.finish_bulk_rename(edited);
+                    }
                     Action::EditAsRoot(path) => {
                         match term.run_nano(&path, true) {
                             Ok(()) => fs_ops::set_admin_session(true),

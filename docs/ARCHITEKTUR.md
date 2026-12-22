@@ -63,6 +63,7 @@ Graphemcluster werden als Einheiten verarbeitet. Breite Zeichen belegen zwei Ter
 
 - Ziele werden nicht still überschrieben.
 - Rename innerhalb eines Dateisystems verwendet Linux `renameat2`-Semantik mit `RENAME_NOREPLACE` über rustix.
+- Eine Sammel-Umbenennung wird vollständig geprüft und geordnet (`plan_renames`), bevor sich etwas ändert. Kreise laufen über einen Zwischennamen; scheitert ein Schritt, werden die vorherigen zurückgenommen (`rename_all`).
 - Dateien werden in einer temporären Datei im Zielverzeichnis geschrieben und erst nach vollständigem Schreiben veröffentlicht.
 - Verzeichnisbäume werden in einem temporären Geschwisterverzeichnis aufgebaut und anschließend umbenannt.
 - Cross-device-Move fällt auf Copy-then-Remove zurück.

@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::fs_ops::{self, ArchiveDir, Entry, Progress, TrashedItem};
+use crate::fs_ops::{self, ArchiveDir, Entry, Progress, RenameStep, TrashedItem};
 use crate::input::Key;
 use crate::preview::Preview;
 use crate::width::truncate;
@@ -23,6 +23,8 @@ pub enum Action {
     Edit(PathBuf),
     View(PathBuf),
     EditAsRoot(PathBuf),
+    /// Namensliste einer Sammel-Umbenennung bearbeiten.
+    EditNames(PathBuf),
     Authenticate,
     Quit,
 }
@@ -163,8 +165,13 @@ impl ArchiveMount {
 /// Ein einzelner Schritt, der sich zurücknehmen lässt.
 #[derive(Debug, Clone)]
 enum UndoItem {
-    Moved { from: PathBuf, to: PathBuf },
+    Moved {
+        from: PathBuf,
+        to: PathBuf,
+    },
     Trashed(TrashedItem),
+    /// Sammel-Umbenennung: ganz oder gar nicht.
+    Renamed(Vec<RenameStep>),
 }
 
 impl UndoItem {
@@ -172,6 +179,9 @@ impl UndoItem {
         match self {
             Self::Moved { from, .. } => from,
             Self::Trashed(item) => &item.original,
+            Self::Renamed(steps) => steps
+                .first()
+                .map_or_else(|| Path::new(""), |(from, _)| from.as_path()),
         }
     }
 
@@ -179,6 +189,7 @@ impl UndoItem {
         match self {
             Self::Moved { from, to } => fs_ops::move_path(to, from, progress),
             Self::Trashed(item) => fs_ops::restore_trashed(item, progress),
+            Self::Renamed(steps) => fs_ops::rename_all(&fs_ops::reversed_renames(steps), progress),
         }
     }
 }
@@ -186,17 +197,82 @@ impl UndoItem {
 #[derive(Debug)]
 struct UndoEntry {
     label: String,
+    /// Anzahl der betroffenen Einträge für die Meldung.
+    count: usize,
     items: Vec<UndoItem>,
 }
 
 impl UndoEntry {
     fn new(action: &str, items: Vec<UndoItem>) -> Option<Self> {
+        let count = items.len();
         let label = match items.as_slice() {
             [] => return None,
             [single] => format!("{action}: „{}“", file_label(single.original())),
-            many => format!("{action}: {}", count_label(many.len())),
+            _ => format!("{action}: {}", count_label(count)),
         };
-        Some(Self { label, items })
+        Some(Self {
+            label,
+            count,
+            items,
+        })
+    }
+}
+
+/// Sammel-Umbenennung, deren Namensliste gerade im Editor offen ist.
+#[derive(Debug)]
+struct BulkRename {
+    paths: Vec<PathBuf>,
+    /// Enthält nur die Liste; verschwindet samt Editor-Sicherungen beim Verwerfen.
+    dir: tempfile::TempDir,
+}
+
+impl BulkRename {
+    fn list(&self) -> PathBuf {
+        self.dir.path().join("umbenennen.txt")
+    }
+
+    /// Eine Zeile je Eintrag. Namen, die sich so nicht verlustfrei darstellen
+    /// lassen, werden abgelehnt.
+    fn create(paths: Vec<PathBuf>) -> Result<Self, String> {
+        let mut text = String::new();
+        for path in &paths {
+            let name = path
+                .file_name()
+                .ok_or_else(|| "Dieser Eintrag lässt sich nicht umbenennen".to_owned())?;
+            let Some(name) = name.to_str() else {
+                return Err(format!(
+                    "„{}“ ist kein gültiges UTF-8 und nur einzeln umbenennbar",
+                    file_label(path)
+                ));
+            };
+            if name.contains(['\n', '\r']) {
+                return Err(format!(
+                    "„{}“ enthält einen Zeilenumbruch und ist nur einzeln umbenennbar",
+                    file_label(path)
+                ));
+            }
+            text.push_str(name);
+            text.push('\n');
+        }
+        let create = || -> io::Result<Self> {
+            let bulk = Self {
+                paths,
+                dir: tempfile::TempDir::new()?,
+            };
+            std::fs::write(bulk.list(), text)?;
+            Ok(bulk)
+        };
+        create().map_err(|error| format!("Namensliste: {}", fs_ops::describe(&error)))
+    }
+
+    fn read_names(&self) -> Result<Vec<String>, String> {
+        let bytes = std::fs::read(self.list())
+            .map_err(|error| format!("Namensliste: {}", fs_ops::describe(&error)))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| "Die Namensliste ist kein gültiges UTF-8".to_owned())?;
+        // Nur der Umbruch am Dateiende gehört nicht zu einem Namen.
+        let text = text.strip_suffix('\n').unwrap_or(&text);
+        Ok(text.split('\n').map(str::to_owned).collect())
     }
 }
 
@@ -498,6 +574,7 @@ pub struct App {
     /// Laufende lesende Aufgabe: Inhaltssuche oder Öffnen eines Archivs.
     lookup: Option<Task>,
     undo: Vec<UndoEntry>,
+    bulk_rename: Option<BulkRename>,
     watch_stamp: Option<Stamp>,
     watch_check: Instant,
     pub home: Option<PathBuf>,
@@ -647,6 +724,7 @@ impl App {
             background: None,
             lookup: None,
             undo: Vec::new(),
+            bulk_rename: None,
             watch_stamp: stamp_of(&cwd),
             watch_check: Instant::now(),
             home: env::var_os("HOME").map(PathBuf::from),
@@ -1468,6 +1546,7 @@ impl App {
             Key::Char('p') => self.paste(),
             Key::Char('d') | Key::Delete => self.ask_delete(false),
             Key::Char('D') => self.ask_delete(true),
+            Key::Char('r') | Key::F(2) if self.marks.len() > 1 => return self.start_bulk_rename(),
             Key::Char('r') | Key::F(2) => self.start_rename(),
             Key::Char('m') => self.start_permissions(),
             Key::Ctrl('x') => self.cancel_background(),
@@ -1543,6 +1622,87 @@ impl App {
         self.mode = Mode::Input(input);
     }
 
+    /// Legt die Namen aller markierten Einträge zum Bearbeiten in eine Liste.
+    fn start_bulk_rename(&mut self) -> Action {
+        if self.background.is_some() {
+            self.fail("Es läuft bereits eine Dateioperation");
+            return Action::Continue;
+        }
+        let mut paths = self.targets();
+        if paths.iter().any(|path| self.in_archive_mount(path)) {
+            self.fail("Archive sind schreibgeschützt");
+            return Action::Continue;
+        }
+        // Reihenfolge wie angezeigt; Markierungen aus anderen Ordnern folgen danach.
+        let shown: HashMap<&Path, usize> = (0..self.len())
+            .filter_map(|index| Some((self.entry_at(index)?.path.as_path(), index)))
+            .collect();
+        paths.sort_by_key(|path| shown.get(path.as_path()).copied().unwrap_or(usize::MAX));
+        match BulkRename::create(paths) {
+            Ok(bulk) => {
+                let list = bulk.list();
+                self.bulk_rename = Some(bulk);
+                Action::EditNames(list)
+            }
+            Err(reason) => {
+                self.fail(reason);
+                Action::Continue
+            }
+        }
+    }
+
+    /// Übernimmt die bearbeitete Namensliste, nachdem der Editor beendet wurde.
+    pub fn finish_bulk_rename(&mut self, edited: io::Result<()>) {
+        let Some(bulk) = self.bulk_rename.take() else {
+            return;
+        };
+        if let Err(error) = edited {
+            return self.external_error(&error);
+        }
+        let plan = bulk
+            .read_names()
+            .and_then(|names| Ok((fs_ops::plan_renames(&bulk.paths, &names)?, names)));
+        let (steps, names) = match plan {
+            Ok(plan) => plan,
+            Err(reason) => return self.fail(format!("Nichts umbenannt – {reason}")),
+        };
+        if steps.is_empty() {
+            return self.info("Keine Namen geändert");
+        }
+        let changed: Vec<(PathBuf, String)> = bulk
+            .paths
+            .into_iter()
+            .zip(names)
+            .filter(|(path, name)| path.file_name() != Some(name.as_ref()))
+            .collect();
+        let count = changed.len();
+        self.start_background("Umbenennen", count, Vec::new(), move |reporter| {
+            let mut outcome = FilesOutcome {
+                verb: "umbenannt",
+                ..FilesOutcome::default()
+            };
+            match fs_ops::rename_all(&steps, &reporter.progress) {
+                Ok(()) => {
+                    outcome.done = count;
+                    outcome.select = changed.first().and_then(|(path, name)| {
+                        Some((path.parent()?.to_path_buf(), name.clone()))
+                    });
+                    outcome.unmark = changed.into_iter().map(|(path, _)| path).collect();
+                    outcome.undo = Some(UndoEntry {
+                        label: format!("Umbenennen: {}", count_label(count)),
+                        count,
+                        items: vec![UndoItem::Renamed(steps)],
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                    outcome.cancelled = true;
+                }
+                Err(error) => outcome.error = Some(fs_ops::describe(&error)),
+            }
+            Outcome::Files(outcome)
+        });
+    }
+
     fn start_permissions(&mut self) {
         let Some(entry) = self.current() else { return };
         if entry.is_symlink {
@@ -1593,6 +1753,7 @@ impl App {
                 self.marks.remove(old);
                 self.push_undo(UndoEntry {
                     label: format!("Umbenennen in „{name}“"),
+                    count: 1,
                     items: vec![UndoItem::Moved {
                         from: old.to_path_buf(),
                         to: new,
@@ -2067,7 +2228,12 @@ impl App {
         if self.background.is_some() {
             return self.fail("Es läuft bereits eine Dateioperation");
         }
-        let Some(UndoEntry { label, mut items }) = self.undo.pop() else {
+        let Some(UndoEntry {
+            label,
+            count,
+            mut items,
+        }) = self.undo.pop()
+        else {
             return;
         };
         items.reverse();
@@ -2084,12 +2250,16 @@ impl App {
             // Was nicht zurückgeholt werden konnte, bleibt für einen neuen Versuch.
             let rest: Vec<UndoItem> = batch.rest.iter().rev().map(|&i| items[i].clone()).collect();
             Outcome::Files(FilesOutcome {
-                done: batch.done,
+                done: if rest.is_empty() { count } else { batch.done },
                 cancelled: batch.cancelled,
                 error: batch.error,
                 verb: "zurückgeholt",
                 select,
-                undo: (!rest.is_empty()).then_some(UndoEntry { label, items: rest }),
+                undo: (!rest.is_empty()).then_some(UndoEntry {
+                    label,
+                    count,
+                    items: rest,
+                }),
                 ..FilesOutcome::default()
             })
         });
@@ -2670,6 +2840,114 @@ mod tests {
         fs::remove_file(tmp.path().join("alpha.txt"))?;
         press(&mut app, &[Key::Char('u'), Key::Char('j')]);
         assert_eq!(fs::read_to_string(tmp.path().join("alpha.txt"))?, "a");
+        Ok(())
+    }
+
+    /// Markiert alles und bearbeitet die Namensliste wie im Editor.
+    fn bulk_rename(app: &mut App, edit: impl Fn(&str) -> Vec<u8>) -> io::Result<()> {
+        app.marks.clear();
+        press(app, &[Key::Char('a')]);
+        let Action::EditNames(list) = app.handle_key(Key::Char('r')) else {
+            return Err(io::Error::other("keine Namensliste"));
+        };
+        fs::write(&list, edit(&fs::read_to_string(&list)?))?;
+        app.finish_bulk_rename(Ok(()));
+        settle(app);
+        assert!(!list.exists());
+        Ok(())
+    }
+
+    fn message(app: &App) -> &str {
+        app.message.as_ref().map_or("", |m| m.text.as_str())
+    }
+
+    #[test]
+    fn bulk_rename_swaps_and_undoes_in_one_step() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        bulk_rename(&mut app, |list| {
+            assert_eq!(list, "dir\nalpha.txt\nbeta.txt\n");
+            // Ohne Umbruch am Ende, wie es andere Editoren speichern.
+            b"neu\nbeta.txt\nalpha.txt".to_vec()
+        })?;
+        assert_eq!(fs::read_to_string(tmp.path().join("alpha.txt"))?, "b");
+        assert_eq!(fs::read_to_string(tmp.path().join("beta.txt"))?, "a");
+        assert!(tmp.path().join("neu/inner.txt").exists());
+        assert!(app.marks.is_empty());
+        assert_eq!(
+            message(&app),
+            "3 Einträge umbenannt (u macht es rückgängig)"
+        );
+        assert_eq!(names(&app), ["neu", "alpha.txt", "beta.txt"]);
+
+        press(&mut app, &[Key::Char('u'), Key::Char('j')]);
+        assert_eq!(fs::read_to_string(tmp.path().join("alpha.txt"))?, "a");
+        assert_eq!(fs::read_to_string(tmp.path().join("beta.txt"))?, "b");
+        assert!(tmp.path().join("dir/inner.txt").exists());
+        assert_eq!(message(&app), "3 Einträge zurückgeholt");
+        assert!(app.undo.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_name_lists_change_nothing() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        let long = format!("dir\n{}\nbeta.txt\n", "ä".repeat(128));
+        for list in [
+            "dir\nalpha.txt\n",
+            "dir\nalpha.txt\nbeta.txt\n\n",
+            "neu\n\nbeta.txt\n",
+            "neu\na/b\nbeta.txt\n",
+            "neu\n..\nbeta.txt\n",
+            "neu\ngleich\ngleich\n",
+            "neu\nbeta.txt\nbeta.txt\n",
+            "neu\n.secret\nbeta.txt\n",
+            "neu\r\nx\r\ny\r\n",
+            long.as_str(),
+            "",
+        ] {
+            bulk_rename(&mut app, |_| list.as_bytes().to_vec())?;
+            assert!(message(&app).starts_with("Nichts umbenannt"), "{list:?}");
+            assert_eq!(names(&app), ["dir", "alpha.txt", "beta.txt"], "{list:?}");
+            assert_eq!(app.marks.len(), 3);
+        }
+        bulk_rename(&mut app, |_| b"neu\nx\xff\ny\n".to_vec())?;
+        assert!(message(&app).contains("UTF-8"));
+        assert_eq!(fs::read_to_string(tmp.path().join(".secret"))?, "s");
+
+        bulk_rename(&mut app, |list| list.as_bytes().to_vec())?;
+        assert_eq!(message(&app), "Keine Namen geändert");
+        assert!(app.undo.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn unrepresentable_names_are_refused_before_editing() -> io::Result<()> {
+        let odd: [&[u8]; 3] = [b"a\nb", b"a\rb", b"a\xffb"];
+        for name in odd {
+            let tmp = TempDir::new()?;
+            fs::write(tmp.path().join(OsString::from_vec(name.to_vec())), "x")?;
+            fs::write(tmp.path().join("ok"), "y")?;
+            let mut app = App::new(tmp.path())?;
+            press(&mut app, &[Key::Char('a')]);
+            assert_eq!(app.handle_key(Key::Char('r')), Action::Continue);
+            assert!(app.message.as_ref().is_some_and(|m| m.is_error));
+            assert!(app.bulk_rename.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failing_editor_and_single_mark_keep_the_old_behaviour() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        press(&mut app, &[Key::Char('j'), Key::Char(' ')]);
+        assert_eq!(app.handle_key(Key::Char('r')), Action::Continue);
+        assert!(matches!(app.mode, Mode::Input(_)));
+        press(&mut app, &[Key::Esc, Key::Char('a')]);
+        assert!(matches!(app.handle_key(Key::F(2)), Action::EditNames(_)));
+        app.finish_bulk_rename(Err(io::Error::from(io::ErrorKind::NotFound)));
+        assert!(app.message.as_ref().is_some_and(|m| m.is_error));
+        assert!(tmp.path().join("alpha.txt").exists());
+        assert!(app.bulk_rename.is_none());
         Ok(())
     }
 

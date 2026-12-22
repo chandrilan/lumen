@@ -70,10 +70,16 @@ Kopien mit Namenskonflikt erhalten einen eindeutigen Namen wie `report (copy).pd
 
 - `n`: neue leere Datei erstellen.
 - `N`: neuen Ordner erstellen.
-- `r` oder `F2`: aktuellen Eintrag umbenennen.
+- `r` oder `F2`: aktuellen Eintrag umbenennen; bei mehreren Markierungen siehe unten.
 - Mit `Enter` bestätigen. Mit `Esc` den Dialog verlassen.
 
 Namen müssen einzelne Dateisystemkomponenten sein. Leere Namen, `/`, `.` und `..` sind nicht zulässig. Ein vorhandener Eintrag wird beim Umbenennen nicht überschrieben.
+
+### Mehrere Einträge umbenennen
+
+Sind mindestens zwei Einträge markiert, öffnet `r` ihre Namen als Liste in `nano`: ein Name pro Zeile, in der angezeigten Reihenfolge. Ändere die Zeilen, speichere und beende `nano`. Zeilen dürfen weder hinzukommen noch wegfallen; eine unveränderte Zeile lässt den Eintrag, wie er ist. Ohne Speichern ändert sich nichts.
+
+Vor dem Umbenennen prüft Lumen die Zeilenzahl, die Gültigkeit aller Namen, Duplikate und bereits vorhandene Ziele. Beim ersten Fehler bleibt alles unverändert, und die Meldung nennt die betroffene Zeile. Namen lassen sich auch tauschen (`a`→`b`, `b`→`a`) oder verketten (`a`→`b`, `b`→`c`). Scheitert ein Schritt erst während der Ausführung, etwa weil ein anderes Programm ein Ziel angelegt hat, nimmt Lumen die bereits erledigten zurück. Einträge, deren Name einen Zeilenumbruch enthält oder kein gültiges UTF-8 ist, lassen sich nur einzeln umbenennen. `u` macht die ganze Aktion in einem Schritt rückgängig.
 
 ## Rückgängig machen
 

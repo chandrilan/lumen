@@ -4,6 +4,9 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 
 ## [Unreleased]
 
+### Neu
+- `r` öffnet bei mehreren markierten Einträgen deren Namen als Liste in `nano`. Zeilenzahl, Namen, Duplikate und vorhandene Ziele werden vorab geprüft; bei einem Fehler ändert sich nichts. Tausch und Ketten sind möglich, `u` macht die ganze Aktion in einem Schritt rückgängig.
+
 ## [1.3.0] – 2026-12-22
 
 ### Neu

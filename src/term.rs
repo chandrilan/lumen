@@ -207,14 +207,20 @@ impl Terminal {
     }
 
     pub fn run_nano(&mut self, path: &Path, elevated: bool) -> io::Result<()> {
-        self.run_nano_mode(path, elevated, false)
+        self.run_nano_mode(path, elevated, &[])
+    }
+
+    /// Bearbeitet eine Namensliste: nano darf darin weder lange Zeilen umbrechen
+    /// noch Zeilenenden umwandeln.
+    pub fn run_nano_names(&mut self, path: &Path) -> io::Result<()> {
+        self.run_nano_mode(path, false, &["--nowrap", "--noconvert"])
     }
 
     pub fn run_nano_view(&mut self, path: &Path) -> io::Result<()> {
-        self.run_nano_mode(path, false, true)
+        self.run_nano_mode(path, false, &["-v"])
     }
 
-    fn run_nano_mode(&mut self, path: &Path, elevated: bool, view_only: bool) -> io::Result<()> {
+    fn run_nano_mode(&mut self, path: &Path, elevated: bool, options: &[&str]) -> io::Result<()> {
         terminal::disable_raw_mode()?;
         if let Err(error) = execute!(
             self.stdout,
@@ -239,10 +245,8 @@ impl Terminal {
                     .arg(path)
                     .status()
             })
-        } else if view_only {
-            Command::new("nano").arg("-v").arg(path).status()
         } else {
-            Command::new("nano").arg(path).status()
+            Command::new("nano").args(options).arg(path).status()
         };
         let screen_restore = execute!(
             self.stdout,
