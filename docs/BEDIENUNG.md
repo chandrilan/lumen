@@ -67,7 +67,21 @@ Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Ho
 4. `x` schneidet die Ziele aus.
 5. In den Zielordner navigieren und `p` drücken.
 
-Kopien mit Namenskonflikt erhalten einen eindeutigen Namen wie `report (copy).pdf`. Bestehende Ziele werden nicht überschrieben. Bei einem fehlgeschlagenen Ausschneide-/Einfügevorgang bleiben nicht verschobene Elemente in der Zwischenablage.
+### Gleicher Name im Zielordner
+
+Gibt es einen Namen im Zielordner schon, fragt Lumen vor dem Einfügen für jeden Konflikt nach:
+
+| Taste | Ergebnis |
+| --- | --- |
+| `s` | Überspringen; der Eintrag bleibt, wo er ist |
+| `u` | Umbenennen; der neue Eintrag erhält einen eindeutigen Namen wie `report (copy).pdf` |
+| `e` | Ersetzen; der bisherige Eintrag kommt zuerst in den Papierkorb |
+| `S` `U` `E` | Dasselbe auch für alle weiteren Konflikte |
+| `Esc` | Einfügen abbrechen; nichts ändert sich, die Zwischenablage bleibt |
+
+Erst wenn alle Konflikte geklärt sind, beginnt das Einfügen. Ordner werden als Ganzes ersetzt, nicht vermischt. Scheitert das Einfügen oder wird es abgebrochen, holt Lumen den ersetzten Eintrag aus dem Papierkorb zurück. `u` stellt nach dem Ersetzen den alten Zustand für den ganzen Vorgang wieder her; die dabei entfernten Kopien liegen danach im Papierkorb. Liegt das Ziel auf einem anderen Laufwerk, dient dessen eigener Papierkorb (`.Trash-UID` im obersten Ordner); lässt er sich nicht anlegen, wird der ersetzte Eintrag in den persönlichen Papierkorb kopiert.
+
+Entsteht ein gleichnamiges Ziel erst während des Einfügens, bleibt es unangetastet und Lumen meldet einen Fehler. Einfügen in denselben Ordner erzeugt ohne Rückfrage eine Kopie. Bei einem fehlgeschlagenen Ausschneide-/Einfügevorgang bleiben nicht verschobene Elemente in der Zwischenablage.
 
 ## Erstellen und Umbenennen
 
@@ -86,7 +100,7 @@ Vor dem Umbenennen prüft Lumen die Zeilenzahl, die Gültigkeit aller Namen, Dup
 
 ## Rückgängig machen
 
-`u` nimmt nach einer Rückfrage die letzte Umbenennung, Verschiebung oder Papierkorb-Aktion zurück, auch mehrfach (bis zu 20 Schritte, nur in der laufenden Sitzung). Vorhandene Dateien werden nicht überschrieben; was nicht zurückgeholt werden konnte, lässt sich erneut versuchen. Nicht rückgängig zu machen sind Kopien, neu angelegte Einträge, endgültiges Löschen, Rechteänderungen und Dateien, die `gio` in den Papierkorb eines anderen Laufwerks verschoben hat.
+`u` nimmt nach einer Rückfrage die letzte Umbenennung, Verschiebung, Ersetzung oder Papierkorb-Aktion zurück, auch mehrfach (bis zu 20 Schritte, nur in der laufenden Sitzung). Vorhandene Dateien werden nicht überschrieben; was nicht zurückgeholt werden konnte, lässt sich erneut versuchen. Nicht rückgängig zu machen sind Kopien, die nichts ersetzt haben, neu angelegte Einträge, endgültiges Löschen, Rechteänderungen und Dateien, die `gio` in den Papierkorb eines anderen Laufwerks verschoben hat.
 
 ## Löschen
 

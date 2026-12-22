@@ -6,7 +6,7 @@ Lumen läuft standardmäßig mit den Rechten des Benutzers, der es gestartet hat
 
 ## Schutz vor unbeabsichtigtem Datenverlust
 
-- Copy- und Rename-Ziele werden nicht überschrieben.
+- Copy- und Rename-Ziele werden nicht überschrieben. „Ersetzen“ beim Einfügen verschiebt den Vorgänger zuerst in den Papierkorb und stellt ihn bei einem Fehler wieder her. Ein `.Trash-UID`-Ordner eines anderen Benutzers wird nicht verwendet.
 - Kopien werden in temporären Objekten vorbereitet und erst nach erfolgreichem Schreiben veröffentlicht.
 - Endgültiges Löschen verlangt eine Bestätigung.
 - Die Standard-Löschaktion verschiebt in den benutzerspezifischen Papierkorb. Bei geschützten Pfaden nutzt die aktivierte Admin-Sitzung einen Helfer, der die XDG-Papierkorb-Metadaten im Datenverzeichnis des aufrufenden Benutzers anlegt.
@@ -24,7 +24,7 @@ Dateinamen sind nicht vertrauenswürdige Eingabedaten. Die UI rendert Steuerzeic
 
 - Ein harter Prozessabbruch (z. B. SIGKILL oder Stromausfall) kann nicht durch Drop-Handler abgefangen werden.
 - Ein Copy-then-Remove über Dateisystemgrenzen ist keine einzelne atomare Transaktion.
-- Rückgängig machen (`u`) gilt nur für Umbenennen, Verschieben und Papierkorb-Aktionen der laufenden Sitzung.
+- Rückgängig machen (`u`) gilt nur für Umbenennen, Verschieben, Ersetzen und Papierkorb-Aktionen der laufenden Sitzung.
 - Abgebrochene Kopien werden entfernt. Das endgültige Löschen eines einzelnen Ordners und Schritte des privilegierten Helfers werden nicht unterbrochen; beim Entpacken bleiben bereits geschriebene Dateien erhalten.
 - Die Vorschau ist bewusst klein und kein sicherer Parser für beliebige Dokumentformate.
 - Archivdateien werden vor der Extraktion auf absolute Pfade, Traversal-Komponenten, doppelte normalisierte Pfade, Links und Spezialdateien geprüft. Auch Symlinks in allen Zielpfad-Komponenten werden abgewiesen. Extraktionen sind auf 100.000 Einträge und 2 GiB entpackte Daten begrenzt. Virtuelle Archivansichten liegen in privaten temporären Verzeichnissen, deren Dateien und Verzeichnisse schreibgeschützt sind; die Verzeichnisrechte werden beim Aufräumen wiederhergestellt.

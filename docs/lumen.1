@@ -49,13 +49,13 @@ Toggle mark on the selected item.
 Mark all visible entries or clear those marks.
 .TP
 .B y / x / p
-Copy, cut and paste.
+Copy, cut and paste. If a name already exists, choose to skip (s), rename (u) or replace (e); upper case applies the choice to all remaining conflicts. Replaced entries go to the trash first.
 .TP
 .B d / Delete
 Move selected entries to the desktop trash.
 .TP
 .B u
-Undo the last rename, move or trash action after confirmation.
+Undo the last rename, move, replacement or trash action after confirmation.
 .TP
 .B m
 Edit Unix permissions (octal mode).
@@ -109,7 +109,7 @@ command opens files with their desktop default application. The optional
 .B gio
 command handles the trash of other drives.
 .SH SAFETY
-Lumen runs with the invoking user's permissions. Text editing uses nano. If the file cannot be opened for writing by the current user, Lumen requests sudo authentication for that edit. sudo credentials are managed by the operating system; Lumen never stores passwords. After authentication the sudo ticket is renewed until Lumen exits. Copy and rename operations refuse to overwrite existing targets. Permanent deletion cannot be undone. Prefer the trash action when available.
+Lumen runs with the invoking user's permissions. Text editing uses nano. If the file cannot be opened for writing by the current user, Lumen requests sudo authentication for that edit. sudo credentials are managed by the operating system; Lumen never stores passwords. After authentication the sudo ticket is renewed until Lumen exits. Copy and rename operations never overwrite existing targets silently. Permanent deletion cannot be undone. Prefer the trash action when available.
 .SH FILES
 Favorites are stored in $XDG_CONFIG_HOME/lumen/favorites or, if unset, ~/.config/lumen/favorites.
 .SH SEE ALSO

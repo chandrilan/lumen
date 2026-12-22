@@ -176,11 +176,22 @@ fn helper_result(output: Output) -> io::Result<Output> {
         Ok(output)
     } else {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        Err(io::Error::other(if message.is_empty() {
-            "privilegierte Operation fehlgeschlagen".to_owned()
+        // Diese Fehlerarten wertet der Aufrufer aus; der Rest ist nur Text.
+        let kind = if message.contains("(os error 17)") {
+            ErrorKind::AlreadyExists
+        } else if message.contains("(os error 2)") {
+            ErrorKind::NotFound
         } else {
-            message
-        }))
+            ErrorKind::Other
+        };
+        Err(io::Error::new(
+            kind,
+            if message.is_empty() {
+                "privilegierte Operation fehlgeschlagen".to_owned()
+            } else {
+                message
+            },
+        ))
     }
 }
 
@@ -421,15 +432,26 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
         }
         "move" => move_path(path(0)?, path(1)?, &Progress::default()),
         "remove" => remove_path(path(0)?),
-        "trash" => {
-            let item = trash_native(path(0)?, path(1)?, true, &Progress::default())?;
-            let stdout = io::stdout();
-            let mut output = stdout.lock();
-            output.write_all(item.target.as_os_str().as_bytes())?;
-            output.write_all(&[0])?;
-            output.write_all(item.info.as_os_str().as_bytes())?;
-            output.flush()
+        "trash" => encode_trashed(&trash_native(
+            path(0)?,
+            path(1)?,
+            true,
+            &Progress::default(),
+        )?),
+        "set-aside" => {
+            let uid = std::env::var("SUDO_UID")
+                .ok()
+                .and_then(|uid| uid.parse().ok())
+                .unwrap_or_else(|| rustix::process::getuid().as_raw());
+            encode_trashed(&set_aside_in(
+                path(0)?,
+                path(1)?,
+                uid,
+                true,
+                &Progress::default(),
+            )?)
         }
+        "owner-write" => add_owner_write(path(0)?),
         "extract" => extract_archive_as_invoker(path(0)?, path(1)?),
         "archive-create" => {
             let destination = path(0)?;
@@ -495,6 +517,11 @@ impl Entry {
             mode,
             path,
         })
+    }
+
+    /// Eintrag zu einem einzelnen Pfad, etwa für eine Rückfrage.
+    pub fn at(path: &Path) -> Option<Self> {
+        Self::from_path(path.to_path_buf(), path_name(path))
     }
 
     pub fn is_hidden(&self) -> bool {
@@ -1603,6 +1630,15 @@ impl Drop for ArchiveDir {
 
 /// Gibt dem Eigentümer Schreibrechte auf eine Kopie aus einem Archiv zurück.
 pub fn add_owner_write(path: &Path) -> io::Result<()> {
+    match add_owner_write_local(path) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
+            helper_unit("owner-write", &[path.as_os_str()])
+        }
+        result => result,
+    }
+}
+
+fn add_owner_write_local(path: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if metadata.file_type().is_symlink() {
         return Ok(());
@@ -1612,7 +1648,7 @@ pub fn add_owner_write(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, permissions)?;
     if metadata.is_dir() {
         for item in fs::read_dir(path)? {
-            add_owner_write(&item?.path())?;
+            add_owner_write_local(&item?.path())?;
         }
     }
     Ok(())
@@ -1857,10 +1893,28 @@ pub fn reversed_renames(steps: &[RenameStep]) -> Vec<RenameStep> {
         .collect()
 }
 
+/// Bezeichnen beide Pfade denselben Ordner, etwa einmal über einen Symlink?
+pub fn same_directory(a: &Path, b: &Path) -> bool {
+    a == b
+        || match (fs::metadata(a), fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+}
+
 /// Freier Zielpfad in `dir`: bei Namenskonflikt `name (copy)`, `name (copy 2)` …
-pub fn unique_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
+///
+/// `taken` nennt belegte Namen, die in einem geschützten Ordner nicht direkt
+/// sichtbar sind; `reserved` solche, die gleich noch gebraucht werden.
+pub fn unique_path(
+    dir: &Path,
+    name: &OsStr,
+    is_dir: bool,
+    taken: &HashSet<OsString>,
+    reserved: &HashSet<OsString>,
+) -> PathBuf {
     let first = dir.join(name);
-    if !exists(&first) {
+    if !taken.contains(name) && !exists(&first) {
         return first;
     }
     let path = Path::new(name);
@@ -1881,10 +1935,10 @@ pub fn unique_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
                 candidate.push(".");
                 candidate.push(ext);
             }
-            dir.join(candidate)
+            candidate
         })
-        .find(|candidate| !exists(candidate))
-        .unwrap_or(first)
+        .find(|name| !taken.contains(name) && !reserved.contains(name) && !exists(&dir.join(name)))
+        .map_or(first, |name| dir.join(name))
 }
 
 /// Kopiert Datei, Ordner (rekursiv) oder Symlink (als Symlink).
@@ -2028,8 +2082,15 @@ pub fn move_path(src: &Path, dest: &Path, progress: &Progress) -> io::Result<()>
 fn move_path_local(src: &Path, dest: &Path, progress: &Progress) -> io::Result<()> {
     match rename(src, dest) {
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+            let is_dir = fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
             copy_path(src, dest, progress)?;
-            remove_path(src)
+            remove_path(src).inspect_err(|_| {
+                // Die Quelle ist noch da, die Kopie also überflüssig. Bei Ordnern
+                // könnte die Quelle schon teilweise fehlen; dann bleibt die Kopie.
+                if !is_dir {
+                    let _ = remove_path(dest);
+                }
+            })
         }
         other => other,
     }
@@ -2053,7 +2114,15 @@ fn remove_path_local(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Tests dürfen den Papierkorb des Entwicklers nicht füllen.
+#[cfg(test)]
+fn user_data_home() -> io::Result<PathBuf> {
+    let uid = rustix::process::getuid().as_raw();
+    Ok(std::env::temp_dir().join(format!("lumen-test-data-{uid}")))
+}
+
 /// Datenverzeichnis des Benutzers nach XDG; darin liegt der Papierkorb.
+#[cfg(not(test))]
 fn user_data_home() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("XDG_DATA_HOME") {
         let path = PathBuf::from(path);
@@ -2077,22 +2146,76 @@ fn ensure_real_directory(path: &Path) -> io::Result<()> {
             ),
         )),
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            fs::DirBuilder::new().mode(0o700).create(path)
+            match fs::DirBuilder::new().mode(0o700).create(path) {
+                // Gleichzeitig von jemand anderem angelegt: noch einmal prüfen.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    ensure_real_directory(path)
+                }
+                result => result,
+            }
         }
         Err(error) => Err(error),
     }
 }
 
-fn ensure_trash_directories(data_home: &Path) -> io::Result<(PathBuf, PathBuf)> {
-    fs::create_dir_all(data_home)?;
-    let data_home = fs::canonicalize(data_home)?;
-    let trash_root = data_home.join("Trash");
-    let files = trash_root.join("files");
-    let info = trash_root.join("info");
-    ensure_real_directory(&trash_root)?;
-    ensure_real_directory(&files)?;
-    ensure_real_directory(&info)?;
-    Ok((files, info))
+/// Ein Papierkorb nach freedesktop.org.
+#[derive(Debug)]
+struct TrashDir {
+    root: PathBuf,
+    files: PathBuf,
+    info: PathBuf,
+    /// Oberster Ordner des Laufwerks, falls der Papierkorb dort liegt. Seine
+    /// Metadaten nennen den Ursprungsort relativ dazu.
+    volume: Option<PathBuf>,
+}
+
+impl TrashDir {
+    fn ensure(root: PathBuf, volume: Option<PathBuf>) -> io::Result<Self> {
+        let files = root.join("files");
+        let info = root.join("info");
+        ensure_real_directory(&root)?;
+        ensure_real_directory(&files)?;
+        ensure_real_directory(&info)?;
+        Ok(Self {
+            root,
+            files,
+            info,
+            volume,
+        })
+    }
+
+    /// Persönlicher Papierkorb im Datenverzeichnis des Benutzers.
+    fn home(data_home: &Path) -> io::Result<Self> {
+        fs::create_dir_all(data_home)?;
+        Self::ensure(fs::canonicalize(data_home)?.join("Trash"), None)
+    }
+
+    /// Papierkorb `.Trash-UID` auf dem Laufwerk von `path`.
+    fn on_volume_of(path: &Path, uid: u32, as_invoker: bool) -> io::Result<Self> {
+        let parent = path.parent().unwrap_or(Path::new("/")).canonicalize()?;
+        let device = fs::metadata(&parent)?.dev();
+        let volume = parent
+            .ancestors()
+            .take_while(|dir| fs::metadata(dir).is_ok_and(|meta| meta.dev() == device))
+            .last()
+            .unwrap_or(&parent)
+            .to_path_buf();
+        let root = volume.join(format!(".Trash-{uid}"));
+        let is_new = !exists(&root);
+        ensure_real_directory(&root)?;
+        if is_new && as_invoker {
+            chown_to_invoker(&root, false)?;
+        }
+        // Auf einem für alle beschreibbaren Laufwerk könnte ein anderer
+        // Benutzer den Ordner angelegt haben, um an die Dateien zu kommen.
+        if fs::symlink_metadata(&root)?.uid() != uid {
+            return Err(io::Error::other(format!(
+                "Papierkorb gehört einem anderen Benutzer: {}",
+                root.display()
+            )));
+        }
+        Self::ensure(root, Some(volume))
+    }
 }
 
 fn encoded_trash_path(path: &Path) -> String {
@@ -2123,11 +2246,21 @@ pub fn restore_trashed(item: &TrashedItem, progress: &Progress) -> io::Result<()
     Ok(())
 }
 
-/// Verschiebt nach der freedesktop.org-Spezifikation in den Papierkorb unter
-/// `data_home`. Im sudo-Helfer (`as_invoker`) gehen neue Objekte an den Aufrufer.
+/// Verschiebt in den persönlichen Papierkorb unter `data_home`.
 fn trash_native(
     path: &Path,
     data_home: &Path,
+    as_invoker: bool,
+    progress: &Progress,
+) -> io::Result<TrashedItem> {
+    trash_into(path, &TrashDir::home(data_home)?, as_invoker, progress)
+}
+
+/// Verschiebt nach der freedesktop.org-Spezifikation in einen Papierkorb. Im
+/// sudo-Helfer (`as_invoker`) gehen neue Objekte an den Aufrufer.
+fn trash_into(
+    path: &Path,
+    trash: &TrashDir,
     as_invoker: bool,
     progress: &Progress,
 ) -> io::Result<TrashedItem> {
@@ -2138,10 +2271,15 @@ fn trash_native(
             Ok(())
         }
     };
-    let (files, info) = ensure_trash_directories(data_home)?;
-    give_to_invoker(files.parent().unwrap_or(&files), false)?;
-    give_to_invoker(&files, false)?;
-    give_to_invoker(&info, false)?;
+    let TrashDir {
+        root,
+        files,
+        info,
+        volume,
+    } = trash;
+    give_to_invoker(root, false)?;
+    give_to_invoker(files, false)?;
+    give_to_invoker(info, false)?;
 
     let original = if path.is_absolute() {
         path.to_path_buf()
@@ -2156,35 +2294,14 @@ fn trash_native(
     if files.starts_with(&resolved) {
         return Err(io::Error::other("Eintrag enthält den Papierkorb selbst"));
     }
-    if files
-        .parent()
-        .is_some_and(|root| resolved.starts_with(root))
-    {
+    if resolved.starts_with(root) {
         return Err(io::Error::other(
             "Eintrag liegt bereits im Papierkorb (D löscht endgültig)",
         ));
     }
     let source_device = metadata.dev();
-    let trash_device = fs::metadata(&files)?.dev();
+    let trash_device = fs::metadata(files)?.dev();
     let base_name = original.file_name().unwrap_or_else(|| OsStr::new("item"));
-
-    let (target, info_path) = (0u32..100_000)
-        .find_map(|suffix| {
-            let mut name = base_name.to_os_string();
-            if suffix > 0 {
-                name.push(format!(".{suffix}"));
-            }
-            let mut info_name = name.clone();
-            info_name.push(".trashinfo");
-            let target = files.join(name);
-            let info_path = info.join(info_name);
-            let target_free = fs::symlink_metadata(&target)
-                .is_err_and(|error| error.kind() == ErrorKind::NotFound);
-            let info_free = fs::symlink_metadata(&info_path)
-                .is_err_and(|error| error.kind() == ErrorKind::NotFound);
-            (target_free && info_free).then_some((target, info_path))
-        })
-        .ok_or_else(|| io::Error::other("Kein freier Name im Papierkorb verfügbar"))?;
 
     let date = Command::new("date").arg("+%Y-%m-%dT%H:%M:%S").output()?;
     if !date.status.success() {
@@ -2195,67 +2312,119 @@ fn trash_native(
     let date = String::from_utf8_lossy(&date.stdout).trim().to_owned();
     let contents = format!(
         "[Trash Info]\nPath={}\nDeletionDate={}\n",
-        encoded_trash_path(&original),
+        encoded_trash_path(
+            volume
+                .as_ref()
+                .and_then(|volume| resolved.strip_prefix(volume).ok())
+                .unwrap_or(&original)
+        ),
         date
     );
 
-    let mut temp_info = None;
-    for attempt in 0..1000 {
-        let mut name = OsString::from(".lumen-trash-");
-        name.push(std::process::id().to_string());
-        name.push("-");
-        name.push(attempt.to_string());
-        name.push(".tmp");
-        let temp_path = info.join(name);
-        match OpenOptions::new()
+    for suffix in 0u32..100_000 {
+        let mut name = base_name.to_os_string();
+        if suffix > 0 {
+            name.push(format!(".{suffix}"));
+        }
+        let target = files.join(&name);
+        name.push(".trashinfo");
+        let info_path = info.join(name);
+        if exists(&target) {
+            continue;
+        }
+        // Die exklusiv angelegte Notiz reserviert den Namen, auch gegenüber
+        // anderen Programmen, die gleichzeitig in den Papierkorb verschieben.
+        let mut file = match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&temp_path)
+            .open(&info_path)
         {
-            Ok(mut file) => {
-                if let Err(error) = file
-                    .write_all(contents.as_bytes())
-                    .and_then(|()| file.sync_all())
-                {
-                    let _ = fs::remove_file(&temp_path);
-                    return Err(error);
-                }
-                temp_info = Some(temp_path);
-                break;
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
-        }
-    }
-    let temp_info = temp_info.ok_or_else(|| {
-        io::Error::other("Temporäre Papierkorb-Metadaten konnten nicht angelegt werden")
-    })?;
-
-    if let Err(error) = move_path(&original, &target, progress) {
-        let _ = fs::remove_file(&temp_info);
-        return Err(error);
-    }
-    if source_device != trash_device {
-        if let Err(error) = give_to_invoker(&target, true) {
-            let _ = move_path(&target, &original, &Progress::default());
-            let _ = fs::remove_file(&temp_info);
+        };
+        let moved = file
+            .write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+            .and_then(|()| give_to_invoker(&info_path, false))
+            .and_then(|()| move_path(&original, &target, progress));
+        if let Err(error) = moved {
+            let _ = fs::remove_file(&info_path);
+            if error.kind() == ErrorKind::AlreadyExists {
+                continue;
+            }
             return Err(error);
         }
+        if source_device != trash_device {
+            if let Err(error) = give_to_invoker(&target, true) {
+                let _ = move_path(&target, &original, &Progress::default());
+                let _ = fs::remove_file(&info_path);
+                return Err(error);
+            }
+        }
+        return Ok(TrashedItem {
+            original,
+            target,
+            info: info_path,
+        });
     }
-    if let Err(error) = rename(&temp_info, &info_path) {
-        let _ = move_path(&target, &original, &Progress::default());
-        let _ = fs::remove_file(&temp_info);
-        return Err(error);
+    Err(io::Error::other("Kein freier Name im Papierkorb verfügbar"))
+}
+
+/// Legt den Vorgänger einer zu ersetzenden Datei so in einen Papierkorb, dass er
+/// sich sicher wiederherstellen lässt. `gio` scheidet dafür aus, weil es den
+/// Ablageort nicht nennt. Andere Laufwerke erhalten ihren eigenen Papierkorb:
+/// Umbenennen ist schnell und bewahrt Eigentümer und Rechte.
+pub fn set_aside(path: &Path, progress: &Progress) -> io::Result<TrashedItem> {
+    let data_home = user_data_home()?;
+    let uid = rustix::process::getuid().as_raw();
+    match set_aside_in(path, &data_home, uid, false, progress) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
+            let output = helper_output("set-aside", &[path.as_os_str(), data_home.as_os_str()])?;
+            decode_trashed(path, &output.stdout)
+                .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "ungültige Helfer-Antwort"))
+        }
+        result => result,
     }
-    if let Err(error) = give_to_invoker(&info_path, false) {
-        let _ = move_path(&target, &original, &Progress::default());
-        let _ = fs::remove_file(&info_path);
-        return Err(error);
+}
+
+fn set_aside_in(
+    path: &Path,
+    data_home: &Path,
+    uid: u32,
+    as_invoker: bool,
+    progress: &Progress,
+) -> io::Result<TrashedItem> {
+    let device = fs::symlink_metadata(path)?.dev();
+    let home = TrashDir::home(data_home)?;
+    if device == fs::metadata(&home.files)?.dev() {
+        return trash_into(path, &home, as_invoker, progress);
     }
-    Ok(TrashedItem {
-        original,
-        target,
-        info: info_path,
+    match TrashDir::on_volume_of(path, uid, as_invoker) {
+        Ok(volume) => trash_into(path, &volume, as_invoker, progress),
+        // Mit Admin-Rechten ginge beim Kopieren der Eigentümer verloren.
+        Err(error) if as_invoker || admin_session_active() => Err(error),
+        Err(_) => trash_into(path, &home, as_invoker, progress),
+    }
+}
+
+fn encode_trashed(item: &TrashedItem) -> io::Result<()> {
+    let stdout = io::stdout();
+    let mut output = stdout.lock();
+    output.write_all(item.target.as_os_str().as_bytes())?;
+    output.write_all(&[0])?;
+    output.write_all(item.info.as_os_str().as_bytes())?;
+    output.flush()
+}
+
+fn decode_trashed(original: &Path, output: &[u8]) -> Option<TrashedItem> {
+    let mut fields = output
+        .split(|byte| *byte == 0)
+        .map(|field| PathBuf::from(OsString::from_vec(field.to_vec())));
+    Some(TrashedItem {
+        original: original.to_path_buf(),
+        target: fields.next()?,
+        info: fields.next()?,
     })
 }
 
@@ -2282,7 +2451,7 @@ pub fn trash(path: &Path, progress: &Progress) -> io::Result<Option<TrashedItem>
 /// haben eigene Papierkörbe, um die sich `gio` kümmert; ohne `gio` wird in den
 /// persönlichen Papierkorb kopiert.
 fn trash_to(path: &Path, data_home: &Path, progress: &Progress) -> io::Result<Option<TrashedItem>> {
-    let (files, _) = ensure_trash_directories(data_home)?;
+    let files = TrashDir::home(data_home)?.files;
     if fs::symlink_metadata(path)?.dev() == fs::metadata(&files)?.dev() {
         return trash_native(path, data_home, false, progress).map(Some);
     }
@@ -2293,18 +2462,7 @@ fn trash_to(path: &Path, data_home: &Path, progress: &Progress) -> io::Result<Op
         }
         Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
             let output = helper_output("trash", &[path.as_os_str(), data_home.as_os_str()])?;
-            let mut fields = output
-                .stdout
-                .split(|byte| *byte == 0)
-                .map(|field| PathBuf::from(OsString::from_vec(field.to_vec())));
-            Ok(fields
-                .next()
-                .zip(fields.next())
-                .map(|(target, info)| TrashedItem {
-                    original: path.to_path_buf(),
-                    target,
-                    info,
-                }))
+            Ok(decode_trashed(path, &output.stdout))
         }
         Err(error) => Err(error),
     }
@@ -2865,6 +3023,100 @@ mod tests {
     }
 
     #[test]
+    fn replaced_files_use_the_trash_of_their_own_volume() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return Ok(());
+        };
+        let volume = PathBuf::from("/dev/shm");
+        let device = fs::metadata(&volume)?.dev();
+        if device == fs::metadata(tmp.path())?.dev() || fs::metadata("/dev")?.dev() == device {
+            return Ok(());
+        }
+        let uid = rustix::process::getuid().as_raw();
+        let trash = volume.join(format!(".Trash-{uid}"));
+        let existed = exists(&trash);
+        let file = other.path().join("wichtig ü.txt");
+        fs::write(&file, "alt")?;
+        let inode = fs::metadata(&file)?.ino();
+
+        let progress = Progress::default();
+        let item = set_aside_in(&file, tmp.path(), uid, false, &progress)?;
+        assert!(item.target.starts_with(&trash));
+        assert!(!file.exists());
+        let info = fs::read_to_string(&item.info)?;
+        assert!(
+            info.contains("Path=lumen") || info.contains("Path=.tmp"),
+            "{info}"
+        );
+        restore_trashed(&item, &progress)?;
+        // Umbenannt statt kopiert: Eigentümer und Rechte bleiben zwangsläufig gleich.
+        assert_eq!(fs::metadata(&file)?.ino(), inode);
+
+        // Ein Papierkorb, der jemand anderem gehört, wird nicht benutzt.
+        let foreign = TrashDir::on_volume_of(&file, uid, false).map(|_| ());
+        assert!(foreign.is_ok());
+        if !existed {
+            fs::remove_dir_all(&trash)?;
+        }
+        if uid == 0 {
+            let strange = volume.join(".Trash-4242");
+            let refused = TrashDir::on_volume_of(&file, 4242, false).is_err();
+            let _ = fs::remove_dir(strange);
+            assert!(refused);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_trashing_never_picks_the_same_name() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let data_home = tmp.path().join("data");
+        fs::create_dir(&data_home)?;
+        let results: Vec<io::Result<TrashedItem>> = thread::scope(|scope| {
+            let workers: Vec<_> = (0..12)
+                .map(|index| {
+                    let dir = tmp.path().join(index.to_string());
+                    let data_home = &data_home;
+                    scope.spawn(move || {
+                        fs::create_dir(&dir)?;
+                        fs::write(dir.join("gleich"), index.to_string())?;
+                        trash_native(&dir.join("gleich"), data_home, false, &Progress::default())
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|_| Err(io::Error::other("Panik")))
+                })
+                .collect()
+        });
+        for (index, item) in results.into_iter().enumerate() {
+            let item = item?;
+            assert_eq!(fs::read_to_string(&item.target)?, index.to_string());
+            restore_trashed(&item, &Progress::default())?;
+        }
+        assert!(names_in(&data_home.join("Trash/info"))?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn same_directory_sees_through_symlinks() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let real = tmp.path().join("real");
+        fs::create_dir(&real)?;
+        let link = tmp.path().join("link");
+        symlink(&real, &link)?;
+        assert!(same_directory(&real, &link));
+        assert!(!same_directory(&real, tmp.path()));
+        assert!(!same_directory(&real, &tmp.path().join("fehlt")));
+        Ok(())
+    }
+
+    #[test]
     fn copy_into_itself_through_a_symlink_is_rejected() -> io::Result<()> {
         let tmp = TempDir::new()?;
         let src = tmp.path().join("src");
@@ -3118,33 +3370,42 @@ mod tests {
     fn unique_path_numbers_conflicts() -> io::Result<()> {
         let tmp = TempDir::new()?;
         let dir = tmp.path();
+        let none = HashSet::new();
         assert_eq!(
-            unique_path(dir, OsStr::new("a.txt"), false),
+            unique_path(dir, OsStr::new("a.txt"), false, &none, &none),
             dir.join("a.txt")
         );
 
         fs::write(dir.join("a.txt"), "")?;
         assert_eq!(
-            unique_path(dir, OsStr::new("a.txt"), false),
+            unique_path(dir, OsStr::new("a.txt"), false, &none, &none),
             dir.join("a (copy).txt")
         );
 
         fs::write(dir.join("a (copy).txt"), "")?;
         assert_eq!(
-            unique_path(dir, OsStr::new("a.txt"), false),
+            unique_path(dir, OsStr::new("a.txt"), false, &none, &none),
             dir.join("a (copy 2).txt")
         );
 
         fs::create_dir(dir.join("pics.d"))?;
         assert_eq!(
-            unique_path(dir, OsStr::new("pics.d"), true),
+            unique_path(dir, OsStr::new("pics.d"), true, &none, &none),
             dir.join("pics.d (copy)")
         );
 
         fs::write(dir.join(".rc"), "")?;
         assert_eq!(
-            unique_path(dir, OsStr::new(".rc"), false),
+            unique_path(dir, OsStr::new(".rc"), false, &none, &none),
             dir.join(".rc (copy)")
+        );
+
+        // Belegte Namen aus geschützten Ordnern und noch benötigte Namen.
+        let taken = HashSet::from([OsString::from("neu")]);
+        let reserved = HashSet::from([OsString::from("neu"), OsString::from("neu (copy)")]);
+        assert_eq!(
+            unique_path(dir, OsStr::new("neu"), false, &taken, &reserved),
+            dir.join("neu (copy 2)")
         );
         Ok(())
     }

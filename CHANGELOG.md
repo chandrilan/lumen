@@ -7,6 +7,14 @@ Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orient
 ### Neu
 - `r` öffnet bei mehreren markierten Einträgen deren Namen als Liste in `nano`. Zeilenzahl, Namen, Duplikate und vorhandene Ziele werden vorab geprüft; bei einem Fehler ändert sich nichts. Tausch und Ketten sind möglich, `u` macht die ganze Aktion in einem Schritt rückgängig.
 - `Ctrl-P` sucht rekursiv nach Datei- und Ordnernamen, ohne externes Programm. Die Suche läuft im Hintergrund, folgt keinen Symlinks, überspringt unlesbare Ordner und zeigt höchstens 5.000 Treffer.
+- Beim Einfügen fragt ein Dialog bei gleichem Namen: überspringen, umbenennen oder ersetzen, jeweils auch für alle weiteren Konflikte. Ersetzte Einträge kommen zuerst in den Papierkorb und kehren zurück, wenn das Einfügen scheitert; `u` stellt den alten Zustand her.
+
+### Geändert
+- Einfügen in einen anderen Ordner legt bei gleichem Namen nicht mehr ungefragt eine „(copy)“ an. Im selben Ordner bleibt es dabei.
+
+### Behoben
+- Gleichzeitiges Verschieben gleichnamiger Dateien in den Papierkorb konnte fehlschlagen.
+- Mit Admin-Sitzung schlugen Kopien im selben geschützten Ordner und Kopien aus Archiven dorthin fehl.
 
 ## [1.3.0] – 2026-12-22
 

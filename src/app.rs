@@ -128,11 +128,68 @@ pub enum Confirm {
     Quit,
 }
 
+/// Umgang mit einem Namen, den es im Zielordner schon gibt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resolution {
+    Skip,
+    Rename,
+    Replace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PasteAction {
+    /// Der Name war bei der Prüfung frei.
+    New,
+    /// Ausgeschnitten und wieder am selben Ort eingefügt: nichts zu tun.
+    Stay,
+    Resolved(Resolution),
+}
+
+#[derive(Debug, Clone)]
+struct PasteItem {
+    src: PathBuf,
+    name: OsString,
+    action: PasteAction,
+}
+
+/// Rückfrage zu Namenskonflikten. Bis alle geklärt sind, ändert sich nichts.
+#[derive(Debug)]
+pub struct ConflictDialog {
+    destination: PathBuf,
+    cut: bool,
+    items: Vec<PasteItem>,
+    /// Indizes der Einträge, deren Name bereits vergeben ist.
+    conflicts: Vec<usize>,
+    position: usize,
+    pub name: String,
+    pub existing: Option<Entry>,
+    pub incoming: Option<Entry>,
+}
+
+impl ConflictDialog {
+    /// Nummer des aktuellen Konflikts und Gesamtzahl.
+    pub fn progress(&self) -> (usize, usize) {
+        (self.position + 1, self.conflicts.len())
+    }
+
+    fn resolve(&mut self, resolution: Resolution, all: bool) {
+        let count = if all { usize::MAX } else { 1 };
+        for &index in self.conflicts.iter().skip(self.position).take(count) {
+            self.items[index].action = PasteAction::Resolved(resolution);
+        }
+        self.position = self
+            .position
+            .saturating_add(count)
+            .min(self.conflicts.len());
+    }
+}
+
 #[derive(Debug)]
 pub enum Mode {
     Normal,
     Input(Input),
     Confirm(Confirm),
+    Conflict(Box<ConflictDialog>),
     /// Hilfe mit der ersten sichtbaren Zeile.
     Help(usize),
 }
@@ -184,6 +241,8 @@ enum UndoItem {
         to: PathBuf,
     },
     Trashed(TrashedItem),
+    /// Eine Kopie, die etwas ersetzt hat; sie wandert in den Papierkorb.
+    Copied(PathBuf),
     /// Sammel-Umbenennung: ganz oder gar nicht.
     Renamed(Vec<RenameStep>),
 }
@@ -193,6 +252,7 @@ impl UndoItem {
         match self {
             Self::Moved { from, .. } => from,
             Self::Trashed(item) => &item.original,
+            Self::Copied(path) => path,
             Self::Renamed(steps) => steps
                 .first()
                 .map_or_else(|| Path::new(""), |(from, _)| from.as_path()),
@@ -203,6 +263,10 @@ impl UndoItem {
         match self {
             Self::Moved { from, to } => fs_ops::move_path(to, from, progress),
             Self::Trashed(item) => fs_ops::restore_trashed(item, progress),
+            Self::Copied(path) => match fs_ops::set_aside(path, progress) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
             Self::Renamed(steps) => fs_ops::rename_all(&fs_ops::reversed_renames(steps), progress),
         }
     }
@@ -217,12 +281,13 @@ struct UndoEntry {
 }
 
 impl UndoEntry {
-    fn new(action: &str, items: Vec<UndoItem>) -> Option<Self> {
-        let count = items.len();
-        let label = match items.as_slice() {
-            [] => return None,
-            [single] => format!("{action}: „{}“", file_label(single.original())),
-            _ => format!("{action}: {}", count_label(count)),
+    /// `count` nennt die betroffenen Einträge; ein Eintrag kann mehrere Schritte brauchen.
+    fn new(action: &str, count: usize, items: Vec<UndoItem>) -> Option<Self> {
+        let last = items.last()?;
+        let label = if count > 1 {
+            format!("{action}: {}", count_label(count))
+        } else {
+            format!("{action}: „{}“", file_label(last.original()))
         };
         Some(Self {
             label,
@@ -294,6 +359,8 @@ impl BulkRename {
 #[derive(Debug, Default)]
 struct FilesOutcome {
     done: usize,
+    /// Wegen eines Namenskonflikts auf Wunsch ausgelassen.
+    skipped: usize,
     cancelled: bool,
     error: Option<String>,
     verb: &'static str,
@@ -684,6 +751,76 @@ fn is_text_file(path: &Path) -> bool {
     match std::str::from_utf8(&sample) {
         Ok(_) => true,
         Err(error) => error.error_len().is_none(),
+    }
+}
+
+/// Kopiert oder verschiebt `src` nach `dest`, ohne je etwas zu überschreiben.
+///
+/// Mit `replace` wandert der Vorgänger zuerst in den Papierkorb und kehrt
+/// zurück, wenn das Einfügen scheitert. `undo` erhält jeden vollzogenen Schritt.
+fn place(
+    src: &Path,
+    dest: &Path,
+    cut: bool,
+    replace: bool,
+    undo: &mut Vec<UndoItem>,
+    progress: &Progress,
+) -> io::Result<()> {
+    let mut previous = None;
+    if replace {
+        // Fehlt die Quelle, soll der Vorgänger gar nicht erst bewegt werden.
+        if let Err(error) = std::fs::symlink_metadata(src) {
+            if error.kind() == io::ErrorKind::NotFound {
+                return Err(error);
+            }
+        }
+        // Verglichen wird der Ort der Quelle; ist sie ein Symlink, zählt nicht sein Ziel.
+        let parent = src.parent().unwrap_or(src);
+        let inside = match (parent.canonicalize(), dest.canonicalize()) {
+            (Ok(parent), Ok(target)) => parent.starts_with(target),
+            _ => parent.starts_with(dest),
+        };
+        if inside && std::fs::symlink_metadata(dest).is_ok_and(|meta| meta.is_dir()) {
+            return Err(io::Error::other(
+                "Die Quelle liegt in dem Ordner, der ersetzt würde",
+            ));
+        }
+        previous = match fs_ops::set_aside(dest, progress) {
+            Ok(item) => Some(item),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+    }
+    let result = if cut {
+        fs_ops::move_path(src, dest, progress)
+    } else {
+        fs_ops::copy_path(src, dest, progress)
+    };
+    match (result, previous) {
+        (Ok(()), previous) => {
+            undo.extend(previous.map(UndoItem::Trashed));
+            undo.push(if cut {
+                UndoItem::Moved {
+                    from: src.to_path_buf(),
+                    to: dest.to_path_buf(),
+                }
+            } else {
+                UndoItem::Copied(dest.to_path_buf())
+            });
+            Ok(())
+        }
+        (Err(error), None) => Err(error),
+        // Auch nach einem Abbruch muss der Vorgänger zurück, daher ein neues Signal.
+        (Err(error), Some(item)) => match fs_ops::restore_trashed(&item, &Progress::default()) {
+            Ok(()) => Err(error),
+            Err(_) => {
+                undo.push(UndoItem::Trashed(item));
+                Err(io::Error::other(format!(
+                    "{}; die bisherige Fassung liegt im Papierkorb",
+                    fs_ops::describe(&error)
+                )))
+            }
+        },
     }
 }
 
@@ -1498,6 +1635,7 @@ impl App {
                     _ => {}
                 }
             }
+            Mode::Conflict(dialog) => self.handle_conflict(dialog, key),
             Mode::Help(scroll) => {
                 // Pfeiltasten blättern, jede andere Taste schließt die Hilfe.
                 let last = HELP_ROWS.saturating_sub(self.rows);
@@ -2011,57 +2149,164 @@ impl App {
         };
         let paths = clipboard.paths.clone();
         let cut = clipboard.cut;
+        let destination = self.cwd.clone();
+        let taken = fs_ops::names_in(&destination).unwrap_or_default();
+        let mut same: HashMap<PathBuf, bool> = HashMap::new();
+        let mut claimed = HashSet::new();
+        let mut items = Vec::with_capacity(paths.len());
+        let mut conflicts = Vec::new();
+        for src in paths {
+            let (Some(parent), Some(name)) = (src.parent(), src.file_name()) else {
+                continue;
+            };
+            let name = name.to_os_string();
+            let in_place = *same
+                .entry(parent.to_path_buf())
+                .or_insert_with(|| fs_ops::same_directory(parent, &destination));
+            let action = if in_place && cut {
+                PasteAction::Stay
+            } else if in_place {
+                PasteAction::Resolved(Resolution::Rename)
+            } else {
+                // Auch zwei Quellen aus verschiedenen Ordnern können gleich heißen.
+                if taken.contains(&name)
+                    || !claimed.insert(name.clone())
+                    || fs_ops::exists(&destination.join(&name))
+                {
+                    conflicts.push(items.len());
+                }
+                PasteAction::New
+            };
+            items.push(PasteItem { src, name, action });
+        }
+        if conflicts.is_empty() {
+            return self.start_paste(destination, cut, items);
+        }
+        self.ask_conflict(Box::new(ConflictDialog {
+            destination,
+            cut,
+            items,
+            conflicts,
+            position: 0,
+            name: String::new(),
+            existing: None,
+            incoming: None,
+        }));
+    }
+
+    /// Zeigt den nächsten Konflikt an oder fügt ein, wenn alle geklärt sind.
+    fn ask_conflict(&mut self, mut dialog: Box<ConflictDialog>) {
+        let Some(item) = dialog
+            .conflicts
+            .get(dialog.position)
+            .and_then(|&index| dialog.items.get(index))
+        else {
+            return self.start_paste(dialog.destination, dialog.cut, dialog.items);
+        };
+        let target = dialog.destination.join(&item.name);
+        let name = item.name.to_string_lossy().into_owned();
+        let incoming = Entry::at(&item.src);
+        // In geschützten Ordnern kennt nur die Auflistung den Eintrag.
+        let existing = Entry::at(&target)
+            .or_else(|| self.all.iter().find(|entry| entry.path == target).cloned());
+        dialog.name = name;
+        dialog.incoming = incoming;
+        dialog.existing = existing;
+        self.mode = Mode::Conflict(dialog);
+    }
+
+    fn handle_conflict(&mut self, mut dialog: Box<ConflictDialog>, key: Key) {
+        let resolution = match key {
+            Key::Char('s' | 'S') => Resolution::Skip,
+            Key::Char('u' | 'U') => Resolution::Rename,
+            Key::Char('e' | 'E') => Resolution::Replace,
+            Key::Esc | Key::Ctrl('c') => return self.info("Einfügen abgebrochen, nichts geändert"),
+            _ => {
+                self.mode = Mode::Conflict(dialog);
+                return;
+            }
+        };
+        let all = matches!(key, Key::Char(c) if c.is_uppercase());
+        dialog.resolve(resolution, all);
+        self.ask_conflict(dialog);
+    }
+
+    fn start_paste(&mut self, destination: PathBuf, cut: bool, items: Vec<PasteItem>) {
+        if self.background.is_some() {
+            return self.fail("Es läuft bereits eine Dateioperation");
+        }
         if cut {
             // Nicht verschobene Einträge kommen am Ende zurück.
             self.clipboard = None;
         }
+        let paths: Vec<PathBuf> = items.iter().map(|item| item.src.clone()).collect();
         let from_archive: HashSet<PathBuf> = paths
             .iter()
             .filter(|path| self.in_archive_mount(path))
             .cloned()
             .collect();
-        let destination = self.cwd.clone();
         let label = if cut { "Verschieben" } else { "Kopieren" };
-        self.start_background(label, paths.len(), paths.clone(), move |reporter| {
+        self.start_background(label, paths.len(), paths, move |reporter| {
             let mut select = None;
-            let mut moved = Vec::new();
-            let batch = reporter.process(&paths, PathBuf::as_path, |src, progress| {
-                let Some(name) = src.file_name() else {
-                    return Ok(false);
-                };
-                if cut && src.parent() == Some(destination.as_path()) {
-                    return Ok(false);
-                }
-                let is_dir = std::fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
-                let dest = fs_ops::unique_path(&destination, name, is_dir);
-                if cut {
-                    fs_ops::move_path(src, &dest, progress)?;
-                    moved.push(UndoItem::Moved {
-                        from: src.clone(),
-                        to: dest.clone(),
-                    });
-                } else {
-                    fs_ops::copy_path(src, &dest, progress)?;
+            let mut undo = Vec::new();
+            let mut skipped = 0;
+            let mut taken = fs_ops::names_in(&destination).unwrap_or_default();
+            let reserved: HashSet<OsString> = items.iter().map(|item| item.name.clone()).collect();
+            let batch = reporter.process(
+                &items,
+                |item| &item.src,
+                |PasteItem { src, name, action }, progress| {
+                    let plain = destination.join(name);
+                    let dest = match action {
+                        PasteAction::Stay => return Ok(false),
+                        PasteAction::Resolved(Resolution::Skip) => {
+                            skipped += 1;
+                            return Ok(false);
+                        }
+                        PasteAction::Resolved(Resolution::Rename) => {
+                            let is_dir =
+                                std::fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
+                            fs_ops::unique_path(&destination, name, is_dir, &taken, &reserved)
+                        }
+                        // Entstand das Ziel erst nach der Rückfrage, bleibt es unangetastet.
+                        PasteAction::New if fs_ops::exists(&plain) => {
+                            return Err(io::ErrorKind::AlreadyExists.into());
+                        }
+                        PasteAction::New | PasteAction::Resolved(Resolution::Replace) => plain,
+                    };
+                    let replace = *action == PasteAction::Resolved(Resolution::Replace);
+                    place(src, &dest, cut, replace, &mut undo, progress)?;
+                    taken.extend(dest.file_name().map(OsString::from));
+                    select = Some((destination.clone(), file_label(&dest)));
                     if from_archive.contains(src) {
                         fs_ops::add_owner_write(&dest)?;
                     }
-                }
-                select = Some((destination.clone(), file_label(&dest)));
-                Ok(true)
-            });
+                    Ok(true)
+                },
+            );
+            // Reine Kopien bleiben wie bisher außerhalb der Historie. Wurde etwas
+            // ersetzt, gehört der ganze Vorgang zusammen.
+            if !undo.iter().any(|item| matches!(item, UndoItem::Trashed(_))) {
+                undo.retain(|item| !matches!(item, UndoItem::Copied(_)));
+            }
+            let pasted = undo
+                .iter()
+                .filter(|item| !matches!(item, UndoItem::Trashed(_)))
+                .count();
             Outcome::Files(FilesOutcome {
                 done: batch.done,
+                skipped,
                 cancelled: batch.cancelled,
                 error: batch.error,
                 verb: if cut { "verschoben" } else { "eingefügt" },
                 select,
                 clipboard_rest: if cut {
-                    batch.rest.iter().map(|&i| paths[i].clone()).collect()
+                    batch.rest.iter().map(|&i| items[i].src.clone()).collect()
                 } else {
                     Vec::new()
                 },
                 unmark: Vec::new(),
-                undo: UndoEntry::new("Verschieben", moved),
+                undo: UndoEntry::new(if cut { "Verschieben" } else { "Einfügen" }, pasted, undo),
             })
         });
     }
@@ -2246,11 +2491,17 @@ impl App {
             self.push_undo(entry);
         }
         self.reload_after(outcome.select);
-        let (done, verb) = (count_label(outcome.done), outcome.verb);
+        let (done, mut verb) = (count_label(outcome.done), outcome.verb.to_owned());
+        if outcome.skipped > 0 {
+            verb.push_str(&format!(", {} übersprungen", outcome.skipped));
+        }
         match outcome.error {
             Some(error) if outcome.done > 0 => self.fail(format!("{error} ({done} {verb})")),
             Some(error) => self.fail(error),
             None if outcome.cancelled => self.info(format!("Abgebrochen · {done} {verb}")),
+            None if outcome.done == 0 && outcome.skipped > 0 => {
+                self.info(format!("{} übersprungen", count_label(outcome.skipped)));
+            }
             None if outcome.done == 0 => self.info("Nichts zu tun"),
             None if undoable => self.info(format!("{done} {verb} (u macht es rückgängig)")),
             None => self.info(format!("{done} {verb}")),
@@ -2364,7 +2615,7 @@ impl App {
                     "in den Papierkorb verschoben"
                 },
                 unmark,
-                undo: UndoEntry::new("Papierkorb", trashed),
+                undo: UndoEntry::new("Papierkorb", trashed.len(), trashed),
                 ..FilesOutcome::default()
             })
         });
@@ -2894,6 +3145,202 @@ mod tests {
         Ok(())
     }
 
+    /// `quelle/x.txt`, `quelle/y.txt` … und `ziel/` mit gleichnamigen, älteren Dateien.
+    fn conflict_setup(cut: bool) -> io::Result<(TempDir, App)> {
+        let tmp = TempDir::new()?;
+        for (dir, content) in [("quelle", "neu"), ("ziel", "alt")] {
+            fs::create_dir(tmp.path().join(dir))?;
+            for name in ["x.txt", "y.txt", "z.txt"] {
+                fs::write(tmp.path().join(dir).join(name), format!("{content} {name}"))?;
+            }
+        }
+        fs::remove_file(tmp.path().join("ziel/z.txt"))?;
+        let mut app = App::new(&tmp.path().join("quelle"))?;
+        let yank = if cut { 'x' } else { 'y' };
+        press(&mut app, &[Key::Char('a'), Key::Char(yank)]);
+        app.change_dir(tmp.path().join("ziel"), None);
+        Ok((tmp, app))
+    }
+
+    fn content(tmp: &TempDir, path: &str) -> String {
+        fs::read_to_string(tmp.path().join(path)).unwrap_or_else(|_| "–".to_owned())
+    }
+
+    #[test]
+    fn conflicts_are_asked_one_by_one_before_anything_changes() -> io::Result<()> {
+        let (tmp, mut app) = conflict_setup(false)?;
+        press(&mut app, &[Key::Char('p')]);
+        let Mode::Conflict(dialog) = &app.mode else {
+            return Err(io::Error::other("Rückfrage fehlt"));
+        };
+        assert_eq!(dialog.progress(), (1, 2));
+        assert_eq!(dialog.name, "x.txt");
+        assert!(dialog.existing.is_some() && dialog.incoming.is_some());
+        press(&mut app, &[Key::Char('s'), Key::Char('?')]);
+        assert!(matches!(&app.mode, Mode::Conflict(dialog) if dialog.progress() == (2, 2)));
+        assert_eq!(content(&tmp, "ziel/z.txt"), "–");
+        press(&mut app, &[Key::Char('u')]);
+        assert_eq!(content(&tmp, "ziel/x.txt"), "alt x.txt");
+        assert_eq!(content(&tmp, "ziel/y.txt"), "alt y.txt");
+        assert_eq!(content(&tmp, "ziel/y (copy).txt"), "neu y.txt");
+        assert_eq!(content(&tmp, "ziel/z.txt"), "neu z.txt");
+        assert_eq!(message(&app), "2 Einträge eingefügt, 1 übersprungen");
+        // Ohne Ersetzen sind Kopien wie bisher kein Undo-Schritt.
+        assert!(app.undo.is_empty());
+
+        // Esc bricht alles ab, die Zwischenablage bleibt.
+        press(&mut app, &[Key::Char('p'), Key::Char('e'), Key::Esc]);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(content(&tmp, "ziel/x.txt"), "alt x.txt");
+        assert!(app.clipboard.is_some());
+        press(&mut app, &[Key::Char('p'), Key::Char('S')]);
+        assert_eq!(message(&app), "3 Einträge übersprungen");
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_can_be_undone_for_copies_and_moves() -> io::Result<()> {
+        for cut in [false, true] {
+            let (tmp, mut app) = conflict_setup(cut)?;
+            press(&mut app, &[Key::Char('p'), Key::Char('E')]);
+            for name in ["x.txt", "y.txt", "z.txt"] {
+                assert_eq!(
+                    content(&tmp, &format!("ziel/{name}")),
+                    format!("neu {name}")
+                );
+                assert_eq!(tmp.path().join("quelle").join(name).exists(), !cut);
+            }
+            assert!(message(&app).starts_with("3 Einträge"));
+            press(&mut app, &[Key::Char('u'), Key::Char('j')]);
+            assert_eq!(message(&app), "3 Einträge zurückgeholt");
+            assert_eq!(content(&tmp, "ziel/x.txt"), "alt x.txt");
+            assert_eq!(content(&tmp, "ziel/y.txt"), "alt y.txt");
+            assert!(!tmp.path().join("ziel/z.txt").exists());
+            assert_eq!(content(&tmp, "quelle/z.txt"), "neu z.txt");
+            assert!(app.undo.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn target_created_after_the_question_is_never_overwritten() -> io::Result<()> {
+        let (tmp, mut app) = conflict_setup(true)?;
+        press(&mut app, &[Key::Char('p'), Key::Char('e')]);
+        fs::write(tmp.path().join("ziel/z.txt"), "fremd")?;
+        press(&mut app, &[Key::Char('e')]);
+        assert_eq!(content(&tmp, "ziel/z.txt"), "fremd");
+        assert_eq!(content(&tmp, "quelle/z.txt"), "neu z.txt");
+        assert_eq!(content(&tmp, "ziel/x.txt"), "neu x.txt");
+        assert!(
+            message(&app).contains("z.txt: Existiert bereits"),
+            "{}",
+            message(&app)
+        );
+        let rest = app.clipboard.as_ref().map(|clip| clip.paths.clone());
+        assert_eq!(rest, Some(vec![tmp.path().join("quelle/z.txt")]));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_or_cancelled_replacing_restores_the_old_entry() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let root = tmp.path();
+        fs::write(root.join("alt"), "alt")?;
+        let mut undo = Vec::new();
+        let progress = Progress::default();
+
+        // Fehlende Quelle: Der Vorgänger wird gar nicht erst bewegt.
+        let gone = root.join("weg");
+        assert!(place(&gone, &root.join("alt"), false, true, &mut undo, &progress).is_err());
+
+        // Ein Socket lässt sich nicht kopieren; das zeigt sich erst nach dem Beiseitelegen.
+        let socket = root.join("socket");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket)?;
+        assert!(
+            place(
+                &socket,
+                &root.join("alt"),
+                false,
+                true,
+                &mut undo,
+                &progress
+            )
+            .is_err()
+        );
+        assert_eq!(content(&tmp, "alt"), "alt");
+
+        // Abbruch: Auch die Rückkehr des Vorgängers darf daran nicht scheitern.
+        fs::write(root.join("neu"), "neu")?;
+        progress.cancel();
+        let error = place(
+            &root.join("neu"),
+            &root.join("alt"),
+            false,
+            true,
+            &mut undo,
+            &progress,
+        )
+        .expect_err("abgebrochen");
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(content(&tmp, "alt"), "alt");
+        assert!(undo.is_empty());
+
+        // Die Quelle liegt im Ordner, den sie ersetzen soll.
+        fs::create_dir_all(root.join("o/o"))?;
+        fs::write(root.join("o/o/datei"), "x")?;
+        let progress = Progress::default();
+        assert!(
+            place(
+                &root.join("o/o"),
+                &root.join("o"),
+                true,
+                true,
+                &mut undo,
+                &progress
+            )
+            .is_err()
+        );
+        assert_eq!(content(&tmp, "o/o/datei"), "x");
+        Ok(())
+    }
+
+    #[test]
+    fn directories_and_equal_names_from_two_folders_can_be_replaced() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        for dir in ["a", "b", "ziel"] {
+            fs::create_dir_all(tmp.path().join(dir).join("ordner"))?;
+            fs::write(tmp.path().join(dir).join("ordner").join(dir), dir)?;
+        }
+        let mut app = App::new(&tmp.path().join("ziel"))?;
+        app.clipboard = Some(Clipboard {
+            paths: ["a/ordner", "b/ordner"]
+                .map(|p| tmp.path().join(p))
+                .to_vec(),
+            cut: false,
+        });
+        press(&mut app, &[Key::Char('p'), Key::Char('E')]);
+        // Ordner werden als Ganzes ersetzt, nicht vermischt.
+        assert_eq!(fs_ops::names_in(&tmp.path().join("ziel/ordner"))?.len(), 1);
+        assert_eq!(content(&tmp, "ziel/ordner/b"), "b");
+        press(&mut app, &[Key::Char('u'), Key::Char('j')]);
+        assert_eq!(content(&tmp, "ziel/ordner/ziel"), "ziel");
+        assert_eq!(fs_ops::names_in(&tmp.path().join("ziel/ordner"))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn pasting_into_the_same_folder_through_a_symlink_never_asks() -> io::Result<()> {
+        let (tmp, mut app) = setup()?;
+        std::os::unix::fs::symlink(tmp.path(), tmp.path().join("dir/link"))?;
+        press(&mut app, &[Key::Char('j'), Key::Char('y')]);
+        app.change_dir(tmp.path().join("dir/link"), None);
+        press(&mut app, &[Key::Char('p')]);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(content(&tmp, "alpha (copy).txt"), "a");
+        assert_eq!(content(&tmp, "alpha.txt"), "a");
+        Ok(())
+    }
+
     fn name_search(app: &mut App, query: &str) {
         press(app, &[Key::Ctrl('p')]);
         type_text(app, query);
@@ -3150,6 +3597,7 @@ mod tests {
                 Key::Char('y'),
                 Key::Left,
                 Key::Char('p'),
+                Key::Char('u'),
             ],
         );
         for path in ["bundle (copy)", "bundle (copy)/file.txt"] {

@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::app::{App, Confirm, HELP_ROWS, Input, InputKind, Mode, SearchKind, count_label};
+use crate::app::{
+    App, Confirm, ConflictDialog, HELP_ROWS, Input, InputKind, Mode, SearchKind, count_label,
+};
 use crate::fs_ops::{self, Entry};
 use crate::preview::Preview;
 use crate::render::{Buffer, Rect, Rgb, Style};
@@ -88,6 +90,9 @@ pub fn draw(app: &App, buf: &mut Buffer, now: SystemTime) {
     draw_prompt(app, buf, height - 1);
     if let Mode::Help(scroll) = app.mode {
         draw_help(buf, scroll);
+    }
+    if let Mode::Conflict(dialog) = &app.mode {
+        draw_conflict(buf, dialog, now);
     }
 }
 
@@ -587,6 +592,16 @@ fn draw_prompt(app: &App, buf: &mut Buffer, y: usize) {
     match &app.mode {
         Mode::Input(input) => draw_input(buf, y, input),
         Mode::Confirm(confirm) => draw_confirm(buf, y, confirm),
+        Mode::Conflict(_) => draw_keys(
+            buf,
+            y,
+            &[
+                ("s", "überspringen"),
+                ("u", "umbenennen"),
+                ("e", "ersetzen"),
+                ("Esc", "abbrechen"),
+            ],
+        ),
         _ => match &app.message {
             Some(message) => {
                 let color = if message.is_error { RED } else { GREEN };
@@ -606,7 +621,7 @@ fn draw_prompt(app: &App, buf: &mut Buffer, y: usize) {
 }
 
 fn draw_hints(buf: &mut Buffer, y: usize) {
-    const HINTS: [(&str, &str); 7] = [
+    const HINTS: &[(&str, &str)] = &[
         ("↑↓", "wählen"),
         ("←→", "Ordner"),
         ("Space", "markieren"),
@@ -615,9 +630,13 @@ fn draw_hints(buf: &mut Buffer, y: usize) {
         ("?", "Hilfe"),
         ("q", "beenden"),
     ];
+    draw_keys(buf, y, HINTS);
+}
+
+fn draw_keys(buf: &mut Buffer, y: usize, keys: &[(&str, &str)]) {
     let width = buf.width();
     let mut x = 1;
-    for (key, label) in HINTS {
+    for (key, label) in keys {
         let needed = str_width(key) + 1 + str_width(label) + 3;
         if x + needed > width {
             break;
@@ -717,6 +736,79 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
     );
 }
 
+/// Rückfrage bei einem bereits vergebenen Namen.
+fn draw_conflict(buf: &mut Buffer, dialog: &ConflictDialog, now: SystemTime) {
+    const KEYS: [(&str, &str); 3] = [
+        ("s/S", "Überspringen"),
+        ("u/U", "Umbenennen („… (copy)“)"),
+        ("e/E", "Ersetzen, Vorgänger in den Papierkorb"),
+    ];
+    let describe = |entry: &Option<Entry>| {
+        entry.as_ref().map_or_else(
+            || "unbekannt".to_owned(),
+            |entry| {
+                let age = fs_ops::relative_age(entry.modified, now);
+                if entry.is_symlink {
+                    format!("Symlink · {age}")
+                } else if entry.is_dir {
+                    format!("Ordner · {age}")
+                } else {
+                    format!("{} · {age}", fs_ops::human_size(entry.size))
+                }
+            },
+        )
+    };
+    let (width, height) = (buf.width(), buf.height());
+    let w = 60.min(width.saturating_sub(2));
+    // Auf niedrigen Terminals haben die Tasten Vorrang vor den Details.
+    let details = height >= 13;
+    let h = if details { 11 } else { 6 };
+    let rect = Rect {
+        x: (width - w) / 2,
+        y: (height.saturating_sub(1 + h)) / 2,
+        w,
+        h,
+    };
+    let (position, total) = dialog.progress();
+    buf.fill(rect, BASE_STYLE);
+    draw_box(
+        buf,
+        rect,
+        &format!("Name schon vergeben · {position} von {total}"),
+        true,
+    );
+    let inner = rect.inner();
+    let (x, room) = (inner.x + 1, inner.w.saturating_sub(2));
+    let mut y = inner.y;
+    let name = truncate(&dialog.name, room);
+    buf.put_str(x, y, &name, Style::new(YELLOW, BASE).bold(), room);
+    y += 1;
+    if details {
+        let muted = Style::new(SUBTEXT0, BASE);
+        for (label, entry) in [
+            ("Vorhanden: ", &dialog.existing),
+            ("Neu:       ", &dialog.incoming),
+        ] {
+            let line = format!("{label}{}", describe(entry));
+            buf.put_str(x, y, &truncate(&line, room), muted, room);
+            y += 1;
+        }
+        y += 1;
+    }
+    for (keys, label) in KEYS {
+        buf.put_str(x, y, keys, Style::new(LAVENDER, BASE).bold(), room);
+        let room = room.saturating_sub(5);
+        let label = truncate(label, room);
+        buf.put_str(x + 5, y, &label, Style::new(TEXT, BASE), room);
+        y += 1;
+    }
+    if details {
+        let note = "Großbuchstabe: auch für alle weiteren Konflikte";
+        let note = truncate(note, room);
+        buf.put_str(x, y + 1, &note, Style::new(OVERLAY0, BASE), room);
+    }
+}
+
 fn draw_help(buf: &mut Buffer, scroll: usize) {
     const LINES: [(&str, &str); HELP_ROWS] = [
         ("↑ ↓  j k", "Auswählen"),
@@ -739,7 +831,10 @@ fn draw_help(buf: &mut Buffer, scroll: usize) {
         ("R  F5", "Neu laden"),
         ("Space", "Markieren"),
         ("a", "Alle markieren"),
-        ("y  x  p", "Kopieren · Ausschneiden · Einfügen"),
+        (
+            "y  x  p",
+            "Kopieren · Ausschneiden · Einfügen (fragt bei Konflikt)",
+        ),
         ("d  D", "Papierkorb · Endgültig löschen"),
         ("r  F2", "Umbenennen (mehrere Markierte als Liste in nano)"),
         ("m", "Unix-Berechtigungen bearbeiten (Oktalmodus)"),
@@ -910,6 +1005,28 @@ mod tests {
                 .last()
                 .is_some_and(|line| line.contains("endgültig löschen"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn conflict_dialog_shows_all_choices_at_every_size() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let name = "ein-sehr-langer-dateiname-".repeat(5);
+        for dir in ["a", "b"] {
+            fs::create_dir(tmp.path().join(dir))?;
+            fs::write(tmp.path().join(dir).join(&name), dir)?;
+        }
+        let mut app = App::new(&tmp.path().join("a"))?;
+        for key in ['y', 'h', 'j', 'l', 'p'] {
+            app.handle_key(Key::Char(key));
+        }
+        assert!(matches!(app.mode, Mode::Conflict(_)));
+        for (width, height) in [(80, 24), (MIN_WIDTH, MIN_HEIGHT), (200, 60), (40, 13)] {
+            let text = rendered(&app, width, height).join("\n");
+            for label in ["s/S", "u/U", "e/E", "Überspringen", "Ersetzen"] {
+                assert!(text.contains(label), "{width}x{height}: {label}\n{text}");
+            }
+        }
         Ok(())
     }
 

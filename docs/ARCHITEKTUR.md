@@ -61,7 +61,8 @@ Graphemcluster werden als Einheiten verarbeitet. Breite Zeichen belegen zwei Ter
 
 ## Dateisystem-Sicherheitsinvarianten
 
-- Ziele werden nicht still überschrieben.
+- Ziele werden nicht still überschrieben. Konflikte beim Einfügen klärt `ConflictDialog`, bevor die Operation startet. Beim Ersetzen legt `set_aside` den Vorgänger in einen Papierkorb desselben Laufwerks, `place` holt ihn bei Fehler oder Abbruch zurück. Alles Weitere veröffentlicht ohne Überschreiben, auch wenn ein Ziel erst später entsteht.
+- Die exklusiv angelegte `.trashinfo`-Datei reserviert den Namen im Papierkorb, bevor etwas verschoben wird.
 - Rename innerhalb eines Dateisystems verwendet Linux `renameat2`-Semantik mit `RENAME_NOREPLACE` über rustix.
 - Eine Sammel-Umbenennung wird vollständig geprüft und geordnet (`plan_renames`), bevor sich etwas ändert. Kreise laufen über einen Zwischennamen; scheitert ein Schritt, werden die vorherigen zurückgenommen (`rename_all`).
 - Dateien werden in einer temporären Datei im Zielverzeichnis geschrieben und erst nach vollständigem Schreiben veröffentlicht.

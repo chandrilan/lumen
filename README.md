@@ -24,8 +24,8 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - **Erweiterte Vorschau:** Ordner, Text und Hexdump; JSON wird eingerückt, CSV/TSV als Spaltentabelle und TOML/YAML zeilenweise dargestellt. PDF- sowie Audio-/Videometadaten erscheinen, wenn `pdfinfo` bzw. `ffprobe` installiert ist. Die Vorschau ist begrenzt und öffnet keine FIFOs oder Gerätedateien.
 - **Hintergrundoperationen:** Kopieren, Verschieben, Löschen, Archivoperationen und Suchen blockieren die Oberfläche nicht; Fortschritt wird angezeigt, `Ctrl-X` bricht ab.
 - **Sammel-Umbenennen:** `r` öffnet die Namen mehrerer markierter Einträge als Liste in `nano`. Vor der Ausführung wird alles geprüft; auch Namenstausch und Ketten funktionieren.
-- **Rückgängig:** `u` nimmt Umbenennen, Verschieben und Papierkorb-Aktionen zurück.
-- **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
+- **Rückgängig:** `u` nimmt Umbenennen, Verschieben, Ersetzen und Papierkorb-Aktionen zurück.
+- **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Bei Namenskonflikten fragt Lumen nach; ersetzte Dateien landen im Papierkorb, still überschrieben wird nichts.
 - **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`), mit `Ctrl-P` rekursiv nach Datei- und Ordnernamen (ohne externes Programm).
 - **Archive:** TAR- und ZIP-Archive mit `Enter` als schreibgeschützte Verzeichnisstruktur öffnen, verschachtelt navigieren und Dateien daraus kopieren; außerdem Archive entpacken, erstellen und zu bestehenden ZIP- bzw. unkomprimierten TAR-Archiven hinzufügen.
 - **Terminal-resilient:** Raw-Mode, Alternate Screen, Wiederherstellung beim normalen Beenden und bei Panics, Größenänderungen und Unicode-/Grapheme-Unterstützung.
@@ -106,9 +106,9 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `R` / `F5` | Verzeichnis neu laden und Ordnergrößen neu berechnen |
 | `Space` | Eintrag markieren |
 | `a` | Alle sichtbaren Einträge markieren / Markierung aufheben |
-| `y` `x` `p` | Kopieren / Ausschneiden / Einfügen |
+| `y` `x` `p` | Kopieren / Ausschneiden / Einfügen (bei gleichem Namen: überspringen, umbenennen oder ersetzen) |
 | `d` / `Delete` | In den Papierkorb |
-| `u` | Umbenennen, Verschieben oder Papierkorb rückgängig machen |
+| `u` | Umbenennen, Verschieben, Ersetzen oder Papierkorb rückgängig machen |
 | `D` | Endgültig löschen (Bestätigung erforderlich) |
 | `r` / `F2` | Umbenennen; bei mehreren markierten Einträgen alle Namen als Liste in `nano` |
 | `n` / `N` | Neue Datei / neuer Ordner |
