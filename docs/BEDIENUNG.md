@@ -6,7 +6,7 @@ Lumen ist auf direkte Bedienung ausgelegt: Die Dateiliste ist der Mittelpunkt, d
 
 - **Kopfzeile:** aktueller Pfad, aktiver Tab und Such-/Filterstatus.
 - **Linker Bereich (breite Terminals):** Einordnung des aktuellen Ordners im übergeordneten Verzeichnis.
-- **Mitte:** Einträge des aktuellen Ordners. Ordner stehen zuerst; danach folgt natürliche Sortierung. Rekursive Ordnergrößen und Dateianzahlen sind standardmäßig deaktiviert. Mit `i` werden sie bei Bedarf berechnet; bereits berechnete Pfade bleiben bis zum Programmende im Sitzungscache. Versteckte Dateien werden in der Statistik mitgezählt; Symlink-Ziele werden nicht verfolgt.
+- **Mitte:** Einträge des aktuellen Ordners. Ordner stehen zuerst; danach folgt natürliche Sortierung. Rekursive Ordnergrößen und Dateianzahlen sind standardmäßig deaktiviert. Mit `i` werden sie bei Bedarf berechnet; die Berechnung läuft im Hintergrund, Ergebnisse bleiben im Sitzungscache, bis `R` sie aktualisiert. Versteckte Dateien werden in der Statistik mitgezählt; Symlink-Ziele werden nicht verfolgt.
 - **Rechter Bereich:** Vorschau des markierten Eintrags.
 - **Statuszeile:** Anzahl/Status und Meldungen zu Aktionen.
 - **Eingabezeile:** Filter, neuer Name oder Umbenennung.
@@ -32,7 +32,10 @@ Bei mittlerer Terminalbreite entfällt die linke Spalte. Auf schmalen Terminals 
 | `PgUp`, `PgDn` | Eine Seite bewegen |
 | `Ctrl-U`, `Ctrl-D` | Eine halbe Seite bewegen |
 | `~` | Zum Home-Verzeichnis |
-| `R` / `F5` | Aktuellen Ordner neu einlesen |
+| `R` / `F5` | Aktuellen Ordner neu einlesen, Ordnergrößen neu berechnen |
+| `J` / `K` | Vorschau nach unten / oben verschieben |
+| `u` | Letzte Aktion rückgängig machen |
+| `Ctrl-X` | Laufende Hintergrundoperation abbrechen |
 | `!` | Admin-Sitzung aktivieren (sudo-Ticket) |
 | `e` | Ausgewähltes Archiv entpacken |
 | `z` | Neues Archiv aus der Auswahl erstellen |
@@ -42,42 +45,46 @@ Beim Wechsel in einen Unterordner startet die Auswahl am Anfang. Beim Zurückgeh
 
 ## Finden und Anzeigen
 
-- \`/\` öffnet den Live-Filter. Während der Eingabe wird die Liste sofort eingegrenzt.
-- \`Enter\` übernimmt den Filter; \`Esc\` löscht einen aktiven Filter.
-- \`.\` schaltet versteckte Einträge (Dateinamen mit führendem Punkt) um.
-- \`R\` oder \`F5\` liest den Ordner neu ein, wenn andere Programme Dateien geändert haben.
+- `/` öffnet den Live-Filter. Während der Eingabe wird die Liste sofort eingegrenzt.
+- `Enter` übernimmt den Filter; `Esc` löscht einen aktiven Filter.
+- `.` schaltet versteckte Einträge (Dateinamen mit führendem Punkt) um.
+- `R` oder `F5` liest den Ordner neu ein, wenn andere Programme Dateien geändert haben.
 
-Der Filter `/` sucht ohne Beachtung der Groß-/Kleinschreibung in Dateinamen des aktuellen Ordners. `Ctrl-F` startet zusätzlich eine rekursive Volltextsuche mit `ripgrep` (`rg`); Treffer werden als Dateiliste angezeigt. Die Suche ist case-insensitive, verwendet feste Zeichenfolgen und überspringt `.git`. `Esc` beendet die Trefferansicht und stellt den Ordner wieder her. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`. Die Favoritenliste wird atomar aktualisiert; nicht mehr vorhandene Ordner werden beim Anspringen übersprungen. Die Sortierung gilt für die aktuelle Sitzung. Die rekursive Ordnerstatistik ist optional (`i`), wird erst beim Aktivieren berechnet und für jeden Pfad bis zum Programmende zwischengespeichert. Beim erneuten Betreten oder Zurückkehren werden vorhandene Cache-Ergebnisse wiederverwendet; andere Unterordner werden erst ausgewertet, wenn sie in der aktuellen Ansicht benötigt werden.
+Der Filter `/` sucht ohne Beachtung der Groß-/Kleinschreibung in Dateinamen des aktuellen Ordners. `Ctrl-F` startet zusätzlich eine rekursive Volltextsuche mit `ripgrep` (`rg`); Treffer werden als Dateiliste angezeigt. Die Suche ist case-insensitive, verwendet feste Zeichenfolgen und überspringt `.git` sowie per `.gitignore` ausgeschlossene Dateien. Nicht lesbare Dateien werden ausgelassen. Treffer erscheinen mit ihrem relativen Pfad. `Esc` beendet die Trefferansicht und stellt den Ordner wieder her. Gespeicherte Favoriten liegen unter `$XDG_CONFIG_HOME/lumen/favorites` oder andernfalls unter `~/.config/lumen/favorites`. Die Favoritenliste wird atomar aktualisiert; nicht mehr vorhandene Ordner werden beim Anspringen übersprungen. Die Sortierung gilt für die aktuelle Sitzung. Die rekursive Ordnerstatistik ist optional (`i`), wird erst beim Aktivieren im Hintergrund berechnet und für jeden Pfad zwischengespeichert, bis `R` oder `F5` sie neu berechnet. Beim erneuten Betreten oder Zurückkehren werden vorhandene Cache-Ergebnisse wiederverwendet; andere Unterordner werden erst ausgewertet, wenn sie in der aktuellen Ansicht benötigt werden.
 
 Mit `:` kannst du einen absoluten oder relativen Pfad eingeben. `~/` wird zum Home-Verzeichnis expandiert. Bei Eingabe eines Dateipfads öffnet Lumen den Elternordner und wählt die Datei aus.
 
 ## Mehrfachauswahl und Dateioperationen
 
-`m` öffnet den Berechtigungseditor für reguläre Einträge. Gib einen Oktalmodus wie `0644` oder `0755` ein. Symlinkziele werden nicht verändert. Kopier-, Verschiebe- und Löschvorgänge laufen im Hintergrund; `Ctrl-X` fordert den Abbruch nach dem aktuellen Dateisystemschritt an. Änderungen im aktuellen Ordner werden periodisch erkannt.
+`m` öffnet den Berechtigungseditor für reguläre Einträge. Gib einen Oktalmodus wie `0644` oder `0755` ein. Symlinkziele werden nicht verändert. Kopier-, Verschiebe-, Lösch- und Archivvorgänge laufen im Hintergrund; `Ctrl-X` bricht sie ab. Unvollständige Kopien werden entfernt; beim Entpacken bleiben bereits geschriebene Dateien liegen. Das endgültige Löschen eines einzelnen Ordners und Schritte mit Admin-Rechten laufen zu Ende. Beenden während einer Operation verlangt eine Bestätigung. Änderungen im aktuellen Ordner werden periodisch erkannt.
 
-1. Mit \`Space\` den aktuellen Eintrag markieren. Die Auswahl springt anschließend zum nächsten Eintrag.
-2. Mit \`a\` alle aktuell sichtbaren Einträge markieren oder – wenn sie bereits alle markiert sind – die Markierung aufheben.
-3. \`y\` kopiert die markierten Einträge (oder den aktuellen Eintrag, wenn nichts markiert ist) in die interne Zwischenablage.
-4. \`x\` schneidet die Ziele aus.
-5. In den Zielordner navigieren und \`p\` drücken.
+1. Mit `Space` den aktuellen Eintrag markieren. Die Auswahl springt anschließend zum nächsten Eintrag.
+2. Mit `a` alle aktuell sichtbaren Einträge markieren oder – wenn sie bereits alle markiert sind – die Markierung aufheben.
+3. `y` kopiert die markierten Einträge (oder den aktuellen Eintrag, wenn nichts markiert ist) in die interne Zwischenablage.
+4. `x` schneidet die Ziele aus.
+5. In den Zielordner navigieren und `p` drücken.
 
-Kopien mit Namenskonflikt erhalten einen eindeutigen Namen wie \`report (copy).pdf\`. Bestehende Ziele werden nicht überschrieben. Bei einem fehlgeschlagenen Ausschneide-/Einfügevorgang bleiben nicht verschobene Elemente in der Zwischenablage.
+Kopien mit Namenskonflikt erhalten einen eindeutigen Namen wie `report (copy).pdf`. Bestehende Ziele werden nicht überschrieben. Bei einem fehlgeschlagenen Ausschneide-/Einfügevorgang bleiben nicht verschobene Elemente in der Zwischenablage.
 
 ## Erstellen und Umbenennen
 
-- \`n\`: neue leere Datei erstellen.
-- \`N\`: neuen Ordner erstellen.
-- \`r\` oder \`F2\`: aktuellen Eintrag umbenennen.
-- Mit \`Enter\` bestätigen. Mit \`Esc\` den Dialog verlassen.
+- `n`: neue leere Datei erstellen.
+- `N`: neuen Ordner erstellen.
+- `r` oder `F2`: aktuellen Eintrag umbenennen.
+- Mit `Enter` bestätigen. Mit `Esc` den Dialog verlassen.
 
-Namen müssen einzelne Dateisystemkomponenten sein. Leere Namen, \`/\`, \`.\` und \`..\` sind nicht zulässig. Ein vorhandener Eintrag wird beim Umbenennen nicht überschrieben.
+Namen müssen einzelne Dateisystemkomponenten sein. Leere Namen, `/`, `.` und `..` sind nicht zulässig. Ein vorhandener Eintrag wird beim Umbenennen nicht überschrieben.
+
+## Rückgängig machen
+
+`u` nimmt nach einer Rückfrage die letzte Umbenennung, Verschiebung oder Papierkorb-Aktion zurück, auch mehrfach (bis zu 20 Schritte, nur in der laufenden Sitzung). Vorhandene Dateien werden nicht überschrieben; was nicht zurückgeholt werden konnte, lässt sich erneut versuchen. Nicht rückgängig zu machen sind Kopien, neu angelegte Einträge, endgültiges Löschen, Rechteänderungen und Dateien, die `gio` in den Papierkorb eines anderen Laufwerks verschoben hat.
 
 ## Löschen
 
-- \`d\` oder \`Delete\`: in den Papierkorb verschieben.
-- \`D\`: endgültig löschen.
+- `d` oder `Delete`: in den Papierkorb verschieben.
+- `D`: endgültig löschen.
 
-Beide Varianten verlangen eine Bestätigung mit \`y\` oder \`j\`. Eine andere Taste bricht die Aktion ab. Endgültiges Löschen ist nicht rückgängig zu machen. Für den Papierkorb wird das Programm \`gio\` benötigt; ohne GIO wird ein verständlicher Fehler angezeigt.
+Beide Varianten verlangen eine Bestätigung mit `y` oder `j`. Eine andere Taste bricht die Aktion ab. Endgültiges Löschen ist nicht rückgängig zu machen. Der Papierkorb liegt unter `$XDG_DATA_HOME/Trash` oder `~/.local/share/Trash` und ist mit Desktop-Umgebungen kompatibel. Für Dateien auf anderen Laufwerken wird `gio` verwendet; fehlt es, werden sie in den persönlichen Papierkorb kopiert.
 
 ## Vorschau und Öffnen
 
@@ -87,7 +94,7 @@ Die Vorschau lädt maximal 64 KiB Text und zeigt maximal 400 Zeilen. Ordner-Vors
 
 ## Archive
 
-Mit `Enter` öffnest du ein unterstütztes Archiv als schreibgeschützte Verzeichnisstruktur. Lumen entpackt es dafür in ein privates temporäres Verzeichnis; du kannst wie in einem normalen Ordner in Unterverzeichnisse wechseln, filtern, sortieren, suchen und Dateien ansehen. Die Statuszeile zeigt den Archivpfad und den virtuellen Unterpfad. Die Inhalte bleiben schreibgeschützt: Erstellen, Umbenennen, Löschen, Ausschneiden und Einfügen in das Archiv sind deaktiviert. Mit `y` kannst du ausgewählte Dateien oder Ordner kopieren und außerhalb des Archivs mit `p` einfügen. Unterstützt werden TAR, TAR.GZ/TGZ, TAR.XZ/TXZ, TAR.BZ2/TBZ/TBZ2, TAR.ZST/TZST und ZIP. Dafür werden die Systemprogramme `tar`, `unzip` und zum Erstellen von ZIP-Dateien `zip` verwendet. Vor dem Entpacken werden absolute Pfade, Pfad-Traversal, doppelte Einträge, Links und Spezialdateien abgewiesen. Die extrahierte Gesamtgröße ist auf 2 GiB und die Eintragszahl auf 100.000 begrenzt; gleichzeitig bleiben höchstens vier Archiv-Mounts geöffnet.
+Mit `Enter` öffnest du ein unterstütztes Archiv als schreibgeschützte Verzeichnisstruktur. Lumen entpackt es dafür in ein privates temporäres Verzeichnis; du kannst wie in einem normalen Ordner in Unterverzeichnisse wechseln, filtern, sortieren, suchen und Dateien ansehen. Die Statuszeile zeigt den Archivpfad und den virtuellen Unterpfad. Die Inhalte bleiben schreibgeschützt: Erstellen, Umbenennen, Löschen, Ausschneiden und Einfügen in das Archiv sind deaktiviert. Mit `y` kannst du ausgewählte Dateien oder Ordner kopieren und außerhalb des Archivs mit `p` einfügen. Unterstützt werden TAR, TAR.GZ/TGZ, TAR.XZ/TXZ, TAR.BZ2/TBZ/TBZ2, TAR.ZST/TZST und ZIP. Dafür werden die Systemprogramme `tar`, `unzip` und zum Erstellen von ZIP-Dateien `zip` verwendet. Vor dem Entpacken werden absolute Pfade, Pfad-Traversal, doppelte Einträge, Links und Spezialdateien abgewiesen. Die extrahierte Gesamtgröße ist auf 2 GiB und die Eintragszahl auf 100.000 begrenzt; höchstens vier Archive bleiben gleichzeitig entpackt, nicht mehr benutzte werden automatisch geschlossen.
 
 - `e` entpackt das ausgewählte Archiv in den aktuellen Ordner. Bereits vorhandene Dateien werden nicht überschrieben.
 - `z` erstellt aus den markierten Einträgen (oder dem aktuellen Eintrag, wenn nichts markiert ist) ein neues Archiv. Der vorgeschlagene Name ist `archive.tar.gz`; die Endung bestimmt das Format. Unterstützt werden `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.zst`, `.tzst` und `.zip`.
@@ -97,12 +104,12 @@ Die Taste `e` bleibt eine separate Aktion zum Entpacken des gesamten Archivs in 
 
 ## Zwischenablage und Abbruch
 
-\`Esc\` im Normalmodus hebt nacheinander einen aktiven Filter, Markierungen und schließlich die Zwischenablage auf. In einem Eingabedialog beendet \`Esc\` die Eingabe; bei einer Bestätigungsabfrage bricht jede Taste außer \`y\`/\`j\` ab.
+`Esc` im Normalmodus hebt nacheinander einen aktiven Filter, Markierungen und schließlich die Zwischenablage auf. In einem Eingabedialog beendet `Esc` die Eingabe; bei einer Bestätigungsabfrage bricht jede Taste außer `y`/`j` ab.
 
 ## Praktische Hinweise
 
-- Mit \`lumen /pfad/zum/ordner\` direkt am gewünschten Ort starten.
+- Mit `lumen /pfad/zum/ordner` direkt am gewünschten Ort starten.
 - Für große Verzeichnisse ist der interne Filter schneller als manuelles Scrollen. `s` wechselt zwischen Name, Größe (absteigend; bei Ordnern rekursiv berechnet) und Änderungszeit (neueste zuerst).
-- Bei externen Änderungen \`F5\` verwenden.
+- Neue, gelöschte und umbenannte Einträge erscheinen automatisch; `F5` lädt auch geänderte Dateigrößen nach.
 - Für wichtige Daten den Papierkorb statt des endgültigen Löschens bevorzugen.
-- Dateisystemoperationen laufen mit deinen normalen Benutzerrechten. Lumen benötigt kein \`sudo\`.
+- Dateisystemoperationen laufen mit deinen normalen Benutzerrechten; `sudo` kommt nur nach ausdrücklicher Freigabe zum Einsatz.

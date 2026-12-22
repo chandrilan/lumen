@@ -2,7 +2,7 @@
 
 ## Berechtigungen und Vertrauensgrenze
 
-Lumen läuft standardmäßig mit den Rechten des Benutzers, der es gestartet hat, und benötigt keine Netzwerkverbindung zur Laufzeit. Mit \`!\` kann der Benutzer ausdrücklich eine sitzungsweite sudo-Freigabe aktivieren. Geschützte Dateioperationen laufen dann über einen fest begrenzten Helfer im selben Programm. Die Authentifizierung erfolgt am wiederhergestellten Terminal; ein Keepalive erneuert das sudo-Ticket bis zum Programmende. Passwörter werden weder gespeichert noch an einen Hintergrunddienst übergeben. Pfade werden als native Argumente übergeben, ohne eine Shell zu starten. Neu erzeugte Dateien und Kopien werden dem aufrufenden Benutzer zugeordnet.
+Lumen läuft standardmäßig mit den Rechten des Benutzers, der es gestartet hat, und benötigt keine Netzwerkverbindung zur Laufzeit. Mit `!` kann der Benutzer ausdrücklich eine sitzungsweite sudo-Freigabe aktivieren. Geschützte Dateioperationen laufen dann über einen fest begrenzten Helfer im selben Programm. Die Authentifizierung erfolgt am wiederhergestellten Terminal; ein Keepalive erneuert das sudo-Ticket bis zum Programmende. Passwörter werden weder gespeichert noch an einen Hintergrunddienst übergeben. Pfade werden als native Argumente übergeben, ohne eine Shell zu starten. Neu erzeugte Dateien und Kopien werden dem aufrufenden Benutzer zugeordnet.
 
 ## Schutz vor unbeabsichtigtem Datenverlust
 
@@ -24,7 +24,8 @@ Dateinamen sind nicht vertrauenswürdige Eingabedaten. Die UI rendert Steuerzeic
 
 - Ein harter Prozessabbruch (z. B. SIGKILL oder Stromausfall) kann nicht durch Drop-Handler abgefangen werden.
 - Ein Copy-then-Remove über Dateisystemgrenzen ist keine einzelne atomare Transaktion.
-- Es gibt weiterhin keine Undo-Historie für Dateioperationen. Hintergrundoperationen können zwischen einzelnen Einträgen abgebrochen werden; ein bereits laufender einzelner Dateisystemschritt wird nicht gewaltsam unterbrochen. Hintergrundoperationen können zwischen einzelnen Einträgen abgebrochen werden; ein bereits laufender einzelner Dateisystemschritt wird nicht gewaltsam unterbrochen.
+- Rückgängig machen (`u`) gilt nur für Umbenennen, Verschieben und Papierkorb-Aktionen der laufenden Sitzung.
+- Abgebrochene Kopien werden entfernt. Das endgültige Löschen eines einzelnen Ordners und Schritte des privilegierten Helfers werden nicht unterbrochen; beim Entpacken bleiben bereits geschriebene Dateien erhalten.
 - Die Vorschau ist bewusst klein und kein sicherer Parser für beliebige Dokumentformate.
 - Archivdateien werden vor der Extraktion auf absolute Pfade, Traversal-Komponenten, doppelte normalisierte Pfade, Links und Spezialdateien geprüft. Auch Symlinks in allen Zielpfad-Komponenten werden abgewiesen. Extraktionen sind auf 100.000 Einträge und 2 GiB entpackte Daten begrenzt. Virtuelle Archivansichten liegen in privaten temporären Verzeichnissen, deren Dateien und Verzeichnisse schreibgeschützt sind; die Verzeichnisrechte werden beim Aufräumen wiederhergestellt.
 - Der externe Desktop-Handler, GIO und das Terminal selbst liegen außerhalb der Vertrauens- und Kontrollgrenze von Lumen.

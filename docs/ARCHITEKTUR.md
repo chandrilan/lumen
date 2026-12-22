@@ -1,10 +1,10 @@
 # Architektur
 
-Lumen ist eine synchrone, ereignisgesteuerte Terminalanwendung. Die Architektur trennt Anwendungszustand, Dateisystemzugriffe, Vorschau, Terminalereignisse und Rendering, ohne eine asynchrone Runtime oder einen Hintergrunddienst einzuführen.
+Lumen ist eine ereignisgesteuerte Terminalanwendung. Die Architektur trennt Anwendungszustand, Dateisystemzugriffe, Vorschau, Terminalereignisse und Rendering, ohne eine asynchrone Runtime oder einen Hintergrunddienst einzuführen. Langsame Arbeiten laufen in einzelnen Threads.
 
 ## Datenfluss
 
-\`\`\`text
+```text
 Crossterm events
       |
       v
@@ -25,23 +25,33 @@ Crossterm events
                        |
                        v
                  Crossterm stdout
-\`\`\`
+```
 
 ## Module
 
 | Modul | Verantwortung |
 | --- | --- |
-| \`main.rs\` | CLI, Event-Schleife, Größenänderungen und Programmlebenszyklus |
-| \`term.rs\` | Raw-Mode, Alternate Screen, Crossterm-Ereignisse und Wiederherstellung |
-| \`input.rs\` | Kleine terminalunabhängige Tastendarstellung |
-| \`app.rs\` | Zustandsautomat, Navigation (einschließlich Pfadsprung), Auswahl und Aktionen |
-| \`fs_ops.rs\` | Verzeichnisauflistung, Sortierung und Dateioperationen |
-| \`preview.rs\` | Begrenzte Datei- und Ordnervorschau |
-| \`ui.rs\` | Layout und Zeichnen der Oberflächenbereiche |
-| \`render.rs\` | Zellpuffer, Grapheme und differenzielle ANSI-Ausgabe |
-| \`width.rs\` | Unicode-Zellbreiten und graphem-sicheres Abschneiden |
-| \`theme.rs\` | Catppuccin-Mocha-Farbpalette |
-| \`testutil.rs\` | Temporäre Verzeichnisse für isolierte Tests |
+| `main.rs` | CLI, Event-Schleife, Größenänderungen und Programmlebenszyklus |
+| `term.rs` | Raw-Mode, Alternate Screen, Crossterm-Ereignisse und Wiederherstellung |
+| `input.rs` | Kleine terminalunabhängige Tastendarstellung |
+| `app.rs` | Zustandsautomat, Navigation (einschließlich Pfadsprung), Auswahl und Aktionen |
+| `fs_ops.rs` | Verzeichnisauflistung, Sortierung und Dateioperationen |
+| `preview.rs` | Begrenzte Datei- und Ordnervorschau |
+| `ui.rs` | Layout und Zeichnen der Oberflächenbereiche |
+| `render.rs` | Zellpuffer, Grapheme und differenzielle ANSI-Ausgabe |
+| `width.rs` | Unicode-Zellbreiten und graphem-sicheres Abschneiden |
+| `theme.rs` | Catppuccin-Mocha-Farbpalette |
+| `testutil.rs` | Temporäre Verzeichnisse für isolierte Tests |
+
+## Hintergrundaufgaben
+
+Die Ereignisschleife ruft regelmäßig `App::poll_tasks` auf und übernimmt Ergebnisse über Kanäle. Threads verändern den Anwendungszustand nie direkt.
+
+- **Dateioperation:** höchstens eine verändernde Operation gleichzeitig (`background`).
+- **Lesende Aufgabe:** Inhaltssuche oder Öffnen eines Archivs, auch neben einer Dateioperation (`lookup`).
+- **Ordnerstatistik** und **externe Vorschauen** laufen getrennt und enden, sobald sie nicht mehr gebraucht werden.
+
+`fs_ops::Progress` trägt Abbruchsignal und Bytezähler. Beim Beenden wartet Lumen auf die Dateioperation, damit sie ihre temporären Dateien entfernt.
 
 ## Rendering
 
@@ -52,16 +62,16 @@ Graphemcluster werden als Einheiten verarbeitet. Breite Zeichen belegen zwei Ter
 ## Dateisystem-Sicherheitsinvarianten
 
 - Ziele werden nicht still überschrieben.
-- Rename innerhalb eines Dateisystems verwendet Linux \`renameat2\`-Semantik mit \`RENAME_NOREPLACE\` über rustix.
+- Rename innerhalb eines Dateisystems verwendet Linux `renameat2`-Semantik mit `RENAME_NOREPLACE` über rustix.
 - Dateien werden in einer temporären Datei im Zielverzeichnis geschrieben und erst nach vollständigem Schreiben veröffentlicht.
 - Verzeichnisbäume werden in einem temporären Geschwisterverzeichnis aufgebaut und anschließend umbenannt.
 - Cross-device-Move fällt auf Copy-then-Remove zurück.
 - Symlinks werden als Links kopiert bzw. gelöscht, nicht als ihre Ziele.
 - Vorschau öffnet nur reguläre Dateien und liest begrenzte Datenmengen.
-- Pfade bleiben als native \`PathBuf\`-Werte erhalten; die UI-Anzeige nicht-UTF-8-fähiger Namen ist notwendigerweise verlustbehaftet.
+- Pfade bleiben als native `PathBuf`-Werte erhalten; die UI-Anzeige nicht-UTF-8-fähiger Namen ist notwendigerweise verlustbehaftet.
 
 ## Bewusste Grenzen
 
-Lumen ist ein fokussierter Dateimanager, kein Desktop-Dateibrowser mit eingebettetem Editor. Es gibt derzeit keine rekursive Suchmaschine, keine Dateisystem-Watcher, keine persistente Bookmark-/Session-Datenbank, keinen Netzwerk-Dateisystem-Client und keine Vorschau für Medienformate. Externe Anwendungen werden über \`xdg-open\` gestartet.
+Lumen ist ein fokussierter Dateimanager, kein Desktop-Dateibrowser mit eingebettetem Editor. Es gibt keine dauerhafte Sitzungsdatenbank, keinen Netzwerk-Dateisystem-Client und keine Bildvorschau. Suche, Archive und Medien-Metadaten nutzen externe Programme; andere Dateien werden über `xdg-open` geöffnet.
 
 Diese Grenzen halten den Kern klein und reduzieren zusätzliche Fehlerquellen. Neue Funktionen sollten einen klaren Bediennutzen haben, die Dateisystem-Sicherheitsinvarianten erhalten und ohne unnötige Hintergrundaktivität auskommen.

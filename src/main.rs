@@ -21,6 +21,7 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use app::{Action, App};
+use input::UserInput;
 use render::Screen;
 use term::Terminal;
 
@@ -86,7 +87,7 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
     let mut dirty = true;
 
     loop {
-        if app.poll_background() || app.check_external_changes() {
+        if app.poll_tasks() | app.check_external_changes() {
             dirty = true;
         }
         let size = term.size()?;
@@ -106,9 +107,16 @@ fn event_loop(term: &mut Terminal, app: &mut App) -> io::Result<()> {
         }
 
         if term.poll_input(POLL_MS)? {
-            if let Some(key) = term.read_key()? {
+            if let Some(input) = term.read_input()? {
                 dirty = true;
-                match app.handle_key(key) {
+                let action = match input {
+                    UserInput::Key(key) => app.handle_key(key),
+                    UserInput::Paste(text) => {
+                        app.handle_paste(&text);
+                        Action::Continue
+                    }
+                };
+                match action {
                     Action::Quit => return Ok(()),
                     Action::Continue => {
                         if let Some(path) = app.take_pending_navigation() {
@@ -173,7 +181,12 @@ fn run() -> io::Result<()> {
         )
     })?;
     let mut terminal = Terminal::enter()?;
-    event_loop(&mut terminal, &mut app)
+    let result = event_loop(&mut terminal, &mut app);
+    drop(terminal);
+    if app.has_running_operation() {
+        eprintln!("lumen: laufende Operation wird sauber abgebrochen …");
+    }
+    result
 }
 
 fn main() -> ExitCode {

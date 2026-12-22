@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
@@ -39,35 +39,28 @@ jobs:
         run: |
           sh -n install.sh
           bash -n completions/lumen.bash
+          bash -c 'source completions/lumen.bash; COMP_WORDS=(lumen --he); COMP_CWORD=1; _lumen; test "${COMPREPLY[*]}" = "--help"'
+
+      - name: Install tools used by the test suite
+        run: sudo apt-get update && sudo apt-get install -y ripgrep zip unzip
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Run tests
-        run: cargo test --all-targets
+        run: cargo test --all-targets --locked
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Smoke-test CLI
         run: |
-          test "$(target/release/lumen --version)" = "lumen 1.2.0"
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          test "$(target/release/lumen --version)" = "lumen $VERSION"
           target/release/lumen --help >/dev/null
-
-      - name: Commit resolved Cargo.lock on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          if git diff --quiet -- Cargo.lock; then
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock
-          git commit -m "build: update Cargo.lock"
-          git push origin HEAD:main
 
   msrv:
     name: Minimum supported Rust version
@@ -82,4 +75,4 @@ jobs:
           toolchain: 1.87.0
 
       - name: Check all targets with MSRV
-        run: cargo check --all-targets
+        run: cargo check --all-targets --locked

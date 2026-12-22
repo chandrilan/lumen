@@ -7,16 +7,113 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::iter::Peekable;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::str::Chars;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static ADMIN_SESSION: AtomicBool = AtomicBool::new(false);
+
+/// Kopierblock zwischen zwei Abbruchprüfungen.
+const COPY_CHUNK: u64 = 16 * 1024 * 1024;
+
+/// Abbruchsignal und Bytezähler einer laufenden Operation.
+#[derive(Debug, Default)]
+pub struct Progress {
+    cancelled: AtomicBool,
+    bytes: AtomicU64,
+}
+
+impl Progress {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, AtomicOrdering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(AtomicOrdering::Acquire)
+    }
+
+    /// Bisher kopierte Bytes.
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(AtomicOrdering::Relaxed)
+    }
+
+    fn add_bytes(&self, count: u64) {
+        self.bytes.fetch_add(count, AtomicOrdering::Relaxed);
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.is_cancelled() {
+            Err(io::Error::new(ErrorKind::Interrupted, "Abgebrochen"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Startet ein Systemwerkzeug mit englischen Meldungen, damit Fehlertexte
+/// unabhängig von der Sprache des Benutzers ausgewertet werden können.
+fn tool(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE");
+    command
+}
+
+/// Führt ein Werkzeug aus und beendet es, sobald `progress` abgebrochen wird.
+pub fn run_tool(mut command: Command, progress: &Progress) -> io::Result<Output> {
+    progress.check()?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let reader = |stream: Option<Box<dyn Read + Send>>| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut stream) = stream {
+                let _ = stream.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = reader(child.stdout.take().map(|s| Box::new(s) as _));
+    let stderr = reader(child.stderr.take().map(|s| Box::new(s) as _));
+    let mut pause = Duration::from_millis(1);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if progress.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(ErrorKind::Interrupted, "Abgebrochen"));
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(40));
+    };
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+/// Übersetzt die Fehlerausgabe eines Werkzeugs; fehlende Rechte bleiben als
+/// solche erkennbar, damit der privilegierte Helfer einspringen kann.
+fn tool_error(output: &Output, fallback: &str) -> io::Error {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let message = stderr.lines().find(|line| !line.trim().is_empty());
+    let kind = if stderr.to_ascii_lowercase().contains("permission denied") {
+        ErrorKind::PermissionDenied
+    } else {
+        ErrorKind::Other
+    };
+    io::Error::new(kind, message.unwrap_or(fallback).trim().to_owned())
+}
 
 /// Wird nach erfolgreicher sudo-Authentifizierung für diese Prozesssitzung aktiviert.
 pub fn set_admin_session(enabled: bool) {
@@ -154,7 +251,7 @@ fn chown_to_invoker(path: &Path, recursive: bool) -> io::Result<()> {
 
 /// Entpackt und überträgt ausschließlich neu angelegte Einträge an den Benutzer.
 fn extract_archive_as_invoker(archive: &Path, destination: &Path) -> io::Result<()> {
-    let entries = list_archive_local(archive)?;
+    let entries = list_archive_local(archive, &Progress::default())?;
     let mut new_paths = HashSet::new();
     for entry in entries {
         let mut relative = PathBuf::new();
@@ -172,7 +269,7 @@ fn extract_archive_as_invoker(archive: &Path, destination: &Path) -> io::Result<
             }
         }
     }
-    extract_archive(archive, destination)?;
+    extract_archive(archive, destination, &Progress::default())?;
     for path in new_paths {
         chown_to_invoker(&path, false)?;
     }
@@ -203,10 +300,14 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
                 .get(2)
                 .and_then(|value| value.to_str())
                 .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Suchbegriff fehlt"))?;
-            encode_entries(&search_content_local(path(0)?, query)?)
+            encode_entries(&search_content_local(
+                path(0)?,
+                query,
+                &Progress::default(),
+            )?)
         }
         "list-archive" => {
-            let entries = list_archive_local(path(0)?)?;
+            let entries = list_archive_local(path(0)?, &Progress::default())?;
             let stdout = io::stdout();
             let mut output = stdout.lock();
             for entry in entries {
@@ -262,25 +363,33 @@ pub fn privileged_helper(args: &[OsString]) -> io::Result<()> {
         "copy" => {
             let source = path(0)?;
             let target = path(1)?;
-            copy_path(source, target)?;
+            copy_path(source, target, &Progress::default())?;
             chown_to_invoker(target, true)
         }
-        "move" => move_path(path(0)?, path(1)?),
+        "move" => move_path(path(0)?, path(1)?, &Progress::default()),
         "remove" => remove_path(path(0)?),
-        "trash" => trash_as_invoker(path(0)?, path(1)?),
+        "trash" => {
+            let item = trash_native(path(0)?, path(1)?, true, &Progress::default())?;
+            let stdout = io::stdout();
+            let mut output = stdout.lock();
+            output.write_all(item.target.as_os_str().as_bytes())?;
+            output.write_all(&[0])?;
+            output.write_all(item.info.as_os_str().as_bytes())?;
+            output.flush()
+        }
         "extract" => extract_archive_as_invoker(path(0)?, path(1)?),
         "archive-create" => {
             let destination = path(0)?;
             let source_dir = path(1)?;
             let sources = args.iter().skip(3).map(PathBuf::from).collect::<Vec<_>>();
-            create_archive(destination, source_dir, &sources)?;
+            create_archive(destination, source_dir, &sources, &Progress::default())?;
             chown_to_invoker(destination, false)
         }
         "archive-add" => {
             let archive = path(0)?;
             let source_dir = path(1)?;
             let sources = args.iter().skip(3).map(PathBuf::from).collect::<Vec<_>>();
-            add_to_archive(archive, source_dir, &sources)?;
+            add_to_archive(archive, source_dir, &sources, &Progress::default())?;
             chown_to_invoker(archive, false)
         }
         _ => Err(io::Error::new(
@@ -370,27 +479,27 @@ impl Entry {
 
 /// Sucht mit ripgrep rekursiv in Textdateien. Dateinamen werden NUL-getrennt
 /// übertragen, damit auch Zeilenumbrüche und Nicht-UTF-8-Pfade erhalten bleiben.
-pub fn search_content(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
-    match search_content_local(root, query) {
-        Err(error)
-            if admin_session_active()
-                && error
-                    .to_string()
-                    .to_ascii_lowercase()
-                    .contains("permission denied") =>
-        {
-            let query = OsStr::new(query);
-            let output = helper_output("search", &[root.as_os_str(), query])?;
-            Ok(decode_entries(&output.stdout))
+/// Der Anzeigename der Treffer ist ihr Pfad relativ zu `root`.
+pub fn search_content(root: &Path, query: &str, progress: &Progress) -> io::Result<Vec<Entry>> {
+    let mut entries = match search_content_local(root, query, progress) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
+            let output = helper_output("search", &[root.as_os_str(), OsStr::new(query)])?;
+            decode_entries(&output.stdout)
         }
-        result => result,
+        result => result?,
+    };
+    for entry in &mut entries {
+        if let Ok(relative) = entry.path.strip_prefix(root) {
+            entry.name = relative.to_string_lossy().into_owned();
+        }
     }
+    entries.sort_by(compare_entries);
+    Ok(entries)
 }
 
-fn search_content_local(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
-    use std::os::unix::ffi::OsStringExt;
-
-    let output = Command::new("rg")
+fn search_content_local(root: &Path, query: &str, progress: &Progress) -> io::Result<Vec<Entry>> {
+    let mut command = tool("rg");
+    command
         .args([
             "--files-with-matches",
             "--null",
@@ -402,42 +511,34 @@ fn search_content_local(root: &Path, query: &str) -> io::Result<Vec<Entry>> {
             "--",
         ])
         .arg(query)
-        .arg(root)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                io::Error::new(ErrorKind::NotFound, "ripgrep (rg) ist nicht installiert")
-            } else {
-                error
-            }
-        })?;
+        .arg(root);
+    let output = run_tool(command, progress).map_err(|error| {
+        if error.kind() == ErrorKind::NotFound {
+            io::Error::other("ripgrep (rg) ist nicht installiert")
+        } else {
+            error
+        }
+    })?;
+    // Code 1 heißt „keine Treffer“. Code 2 meldet rg auch dann, wenn nur
+    // einzelne Dateien unlesbar waren; die übrigen Treffer bleiben gültig.
     if !output.status.success() && output.status.code() != Some(1) {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ));
+        let error = tool_error(&output, "Suche fehlgeschlagen");
+        let only_unreadable = error.kind() == ErrorKind::PermissionDenied;
+        if !only_unreadable || admin_session_active() {
+            return Err(error);
+        }
     }
-    let mut entries = Vec::new();
-    for bytes in output
+    Ok(output
         .stdout
         .split(|byte| *byte == 0)
         .filter(|part| !part.is_empty())
-    {
-        let path = PathBuf::from(OsString::from_vec(bytes.to_vec()));
-        let path = if path.is_absolute() {
-            path
-        } else {
-            root.join(path)
-        };
-        let name = path_name(&path);
-        if let Some(entry) = Entry::from_path(path, name) {
-            if !entry.is_dir {
-                entries.push(entry);
-            }
-        }
-    }
-    entries.sort_by(compare_entries);
-    Ok(entries)
+        .filter_map(|bytes| {
+            let path = root.join(OsString::from_vec(bytes.to_vec()));
+            let name = path_name(&path);
+            Entry::from_path(path, name)
+        })
+        .filter(|entry| !entry.is_dir)
+        .collect())
 }
 
 fn path_name(path: &Path) -> String {
@@ -486,7 +587,7 @@ pub fn archive_kind(path: &Path) -> Option<ArchiveKind> {
 }
 
 /// Listet Archivpfade auf, ohne das Archiv zu entpacken.
-pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
+pub fn list_archive(path: &Path, progress: &Progress) -> io::Result<Vec<String>> {
     if admin_session_active()
         && File::open(path).is_err_and(|error| error.kind() == ErrorKind::PermissionDenied)
     {
@@ -502,36 +603,54 @@ pub fn list_archive(path: &Path) -> io::Result<Vec<String>> {
             })
             .collect();
     }
-    list_archive_local(path)
+    list_archive_local(path, progress)
 }
 
-fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
+/// Ruft `unzip`/`zipinfo` für genau dieses Archiv auf. Beide Programme deuten
+/// `[`, `*` und `?` im Archivnamen als Platzhalter und könnten sonst ein anderes
+/// Archiv öffnen; solche Namen werden über einen neutralen Symlink angesprochen.
+fn with_zip_path<T>(path: &Path, run: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    let has_wildcard = path
+        .as_os_str()
+        .as_bytes()
+        .iter()
+        .any(|byte| b"[]*?\\".contains(byte));
+    if !has_wildcard {
+        return run(path);
+    }
+    let alias_dir = tempfile::tempdir()?;
+    let alias = alias_dir.path().join("archive.zip");
+    symlink(std::path::absolute(path)?, &alias)?;
+    run(&alias)
+}
+
+fn list_archive_local(path: &Path, progress: &Progress) -> io::Result<Vec<String>> {
     let kind = archive_kind(path)
         .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
     let output = match kind {
-        ArchiveKind::Tar => Command::new("tar").arg("-tf").arg(path).output(),
-        ArchiveKind::Zip => Command::new("unzip").arg("-Z1").arg(path).output(),
+        ArchiveKind::Tar => {
+            let mut command = tool("tar");
+            command.args(["--quoting-style=literal", "-tf"]).arg(path);
+            run_tool(command, progress)
+        }
+        ArchiveKind::Zip => with_zip_path(path, |path| {
+            let mut command = tool("unzip");
+            command.arg("-Z1").arg(path);
+            run_tool(command, progress)
+        }),
     }
     .map_err(|error| {
         if error.kind() == ErrorKind::NotFound {
-            io::Error::new(
-                ErrorKind::NotFound,
-                match kind {
-                    ArchiveKind::Tar => "tar ist nicht installiert",
-                    ArchiveKind::Zip => "unzip ist nicht installiert",
-                },
-            )
+            io::Error::other(match kind {
+                ArchiveKind::Tar => "tar ist nicht installiert",
+                ArchiveKind::Zip => "unzip ist nicht installiert",
+            })
         } else {
             error
         }
     })?;
     if !output.status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .next()
-                .unwrap_or("Archiv konnte nicht gelesen werden"),
-        ));
+        return Err(tool_error(&output, "Archiv konnte nicht gelesen werden"));
     }
     let listing = std::str::from_utf8(&output.stdout).map_err(|_| {
         io::Error::new(
@@ -561,6 +680,11 @@ fn list_archive_local(path: &Path) -> io::Result<Vec<String>> {
                 normalized.push(part);
             }
         }
+        // `tar -C ordner .` legt als ersten Eintrag „./“ an: harmlos, aber ohne Namen.
+        if normalized.as_os_str().is_empty() && line.starts_with('.') {
+            entries.push(line.to_owned());
+            continue;
+        }
         if normalized.as_os_str().is_empty() || !seen.insert(normalized) {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
@@ -584,7 +708,7 @@ fn validate_archive_member(member: &Path) -> io::Result<()> {
         })
     {
         return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidData,
             format!("unsicherer Archivpfad: {}", member.display()),
         ));
     }
@@ -593,60 +717,70 @@ fn validate_archive_member(member: &Path) -> io::Result<()> {
 
 /// Weist Symlinks, Hardlinks und Spezialdateien zurück. Sie könnten beim
 /// Entpacken nachfolgende Einträge aus dem Zielverzeichnis heraus umleiten.
-fn validate_archive_types(path: &Path, kind: ArchiveKind) -> io::Result<()> {
+/// `expected` ist die Eintragszahl der Namensliste; weicht sie ab, enthält das
+/// Archiv Namen mit Zeilenumbrüchen, die sich nicht zuverlässig prüfen lassen.
+fn validate_archive_types(
+    path: &Path,
+    kind: ArchiveKind,
+    expected: usize,
+    progress: &Progress,
+) -> io::Result<()> {
     let output = match kind {
-        ArchiveKind::Tar => Command::new("tar")
-            .arg("--numeric-owner")
-            .arg("-tvf")
-            .arg(path)
-            .output(),
-        ArchiveKind::Zip => Command::new("zipinfo").arg("-l").arg(path).output(),
+        ArchiveKind::Tar => {
+            let mut command = tool("tar");
+            command
+                .args(["--numeric-owner", "--quoting-style=escape", "-tvf"])
+                .arg(path);
+            run_tool(command, progress)
+        }
+        ArchiveKind::Zip => with_zip_path(path, |path| {
+            let mut command = tool("zipinfo");
+            command.arg("-l-h-t").arg(path);
+            run_tool(command, progress)
+        }),
     }?;
     if !output.status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .next()
-                .unwrap_or("Archivtypen konnten nicht geprüft werden"),
+        return Err(tool_error(
+            &output,
+            "Archivtypen konnten nicht geprüft werden",
         ));
     }
-    let listing = std::str::from_utf8(&output.stdout)
-        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "ungültige Archiv-Metadaten"))?;
+    let listing = String::from_utf8_lossy(&output.stdout);
     let (mut entries, mut expanded_bytes) = (0usize, 0u64);
-    for line in listing.lines() {
-        let Some(entry_type) = line.as_bytes().first().copied() else {
-            continue;
-        };
-        // TAR und zipinfo beginnen Eintragszeilen mit dem Dateityp bzw.
-        // den Unix-Rechten. Reguläre Dateien beginnen mit '-' und Ordner
-        // mit 'd'. Andere Typen werden bewusst nicht extrahiert.
-        if line.len() < 10 {
-            continue;
-        }
-        if matches!(entry_type, b'l' | b'h' | b'b' | b'c' | b'p' | b's') {
+    for line in listing.lines().filter(|line| !line.is_empty()) {
+        // Jede Zeile beginnt mit dem Dateityp: '-' reguläre Datei, 'd' Ordner.
+        // zipinfo meldet '?', wenn das Archiv keine Unix-Typbits enthält;
+        // solche Einträge werden als reguläre Dateien entpackt.
+        let entry_type = line.as_bytes()[0];
+        let regular =
+            matches!(entry_type, b'-' | b'd') || (kind == ArchiveKind::Zip && entry_type == b'?');
+        if !regular {
             return Err(io::Error::new(
-                ErrorKind::PermissionDenied,
+                ErrorKind::InvalidData,
                 "Archiv enthält Symlinks, Hardlinks oder Spezialdateien",
             ));
         }
-        if matches!(entry_type, b'-' | b'd') {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let size_field = match kind {
-                ArchiveKind::Tar => fields.get(2),
-                ArchiveKind::Zip => fields.get(3),
-            };
-            let size = size_field
-                .and_then(|field| field.parse::<u64>().ok())
-                .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "ungültige Archivgröße"))?;
-            entries = entries.saturating_add(1);
-            expanded_bytes = expanded_bytes.saturating_add(size);
-            if entries > 100_000 || expanded_bytes > 2 * 1024 * 1024 * 1024 {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidData,
-                    "Archiv überschreitet das Sicherheitslimit (100.000 Einträge oder 2 GiB entpackte Daten)",
-                ));
-            }
+        let size_field = match kind {
+            ArchiveKind::Tar => line.split_whitespace().nth(2),
+            ArchiveKind::Zip => line.split_whitespace().nth(3),
+        };
+        let size = size_field
+            .and_then(|field| field.parse::<u64>().ok())
+            .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "ungültige Archivgröße"))?;
+        entries += 1;
+        expanded_bytes = expanded_bytes.saturating_add(size);
+        if entries > 100_000 || expanded_bytes > 2 * 1024 * 1024 * 1024 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Archiv überschreitet das Sicherheitslimit (100.000 Einträge oder 2 GiB entpackte Daten)",
+            ));
         }
+    }
+    if entries != expected {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Archiv enthält nicht eindeutig prüfbare Dateinamen",
+        ));
     }
     Ok(())
 }
@@ -664,7 +798,7 @@ fn validate_extraction_destination(destination: &Path, entries: &[String]) -> io
             Component::CurDir => continue,
             Component::ParentDir => {
                 return Err(io::Error::new(
-                    ErrorKind::PermissionDenied,
+                    ErrorKind::InvalidData,
                     "Archivziel enthält eine Parent-Pfadkomponente",
                 ));
             }
@@ -672,7 +806,7 @@ fn validate_extraction_destination(destination: &Path, entries: &[String]) -> io
         let metadata = fs::symlink_metadata(&current)?;
         if metadata.file_type().is_symlink() {
             return Err(io::Error::new(
-                ErrorKind::PermissionDenied,
+                ErrorKind::InvalidData,
                 format!("Archivziel enthält einen Symlink: {}", current.display()),
             ));
         }
@@ -703,7 +837,7 @@ fn validate_extraction_destination(destination: &Path, entries: &[String]) -> io
             match fs::symlink_metadata(&current) {
                 Ok(metadata) if metadata.file_type().is_symlink() => {
                     return Err(io::Error::new(
-                        ErrorKind::PermissionDenied,
+                        ErrorKind::InvalidData,
                         format!("Archivziel enthält einen Symlink: {}", current.display()),
                     ));
                 }
@@ -712,6 +846,14 @@ fn validate_extraction_destination(destination: &Path, entries: &[String]) -> io
                         ErrorKind::InvalidInput,
                         "Archivziel enthält eine nicht-Verzeichnis-Komponente",
                     ));
+                }
+                Ok(metadata)
+                    if index + 1 == components.len()
+                        && !(metadata.is_dir() && entry.ends_with('/')) =>
+                {
+                    return Err(io::Error::other(format!(
+                        "„{entry}“ existiert bereits; nichts entpackt"
+                    )));
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => break,
@@ -723,7 +865,7 @@ fn validate_extraction_destination(destination: &Path, entries: &[String]) -> io
 }
 
 /// Entpackt ein Archiv in das Ziel, ohne vorhandene Dateien zu überschreiben.
-pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
+pub fn extract_archive(path: &Path, destination: &Path, progress: &Progress) -> io::Result<()> {
     let kind = archive_kind(path)
         .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, "Archivformat nicht unterstützt"))?;
     if let Err(error) = File::open(path) {
@@ -736,10 +878,10 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
     // Vor dem Aufruf externer Entpacker alle sichtbaren Archivpfade und
     // bereits vorhandenen Zielkomponenten prüfen. Sicherheitsfehler werden
     // niemals durch einen Root-Retry übergangen.
-    let entries = list_archive(path)?;
-    validate_archive_types(path, kind)?;
+    let entries = list_archive(path, progress)?;
+    validate_archive_types(path, kind, entries.len(), progress)?;
     validate_extraction_destination(destination, &entries)?;
-    match extract_archive_contents(path, destination, kind) {
+    match extract_archive_contents(path, destination, kind, progress) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             helper_unit("extract", &[path.as_os_str(), destination.as_os_str()])
         }
@@ -747,37 +889,35 @@ pub fn extract_archive(path: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-fn extract_archive_contents(path: &Path, destination: &Path, kind: ArchiveKind) -> io::Result<()> {
+fn extract_archive_contents(
+    path: &Path,
+    destination: &Path,
+    kind: ArchiveKind,
+    progress: &Progress,
+) -> io::Result<()> {
     let output = match kind {
-        ArchiveKind::Tar => Command::new("tar")
-            .arg("--extract")
-            .arg("--file")
-            .arg(path)
-            .arg("--directory")
-            .arg(destination)
-            .arg("--no-same-owner")
-            .arg("--keep-old-files")
-            .output(),
-        ArchiveKind::Zip => Command::new("unzip")
-            .arg("-n")
-            .arg(path)
-            .arg("-d")
-            .arg(destination)
-            .output(),
+        ArchiveKind::Tar => {
+            let mut command = tool("tar");
+            command
+                .arg("--extract")
+                .arg("--file")
+                .arg(path)
+                .arg("--directory")
+                .arg(destination)
+                .arg("--no-same-owner")
+                .arg("--keep-old-files");
+            run_tool(command, progress)
+        }
+        ArchiveKind::Zip => with_zip_path(path, |path| {
+            let mut command = tool("unzip");
+            command.arg("-n").arg(path).arg("-d").arg(destination);
+            run_tool(command, progress)
+        }),
     }?;
     if output.status.success() {
         Ok(())
     } else {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        if message.to_ascii_lowercase().contains("permission denied") {
-            Err(io::Error::new(ErrorKind::PermissionDenied, message))
-        } else {
-            Err(io::Error::other(if message.is_empty() {
-                "Archiv konnte nicht entpackt werden".to_owned()
-            } else {
-                message
-            }))
-        }
+        Err(tool_error(&output, "Archiv konnte nicht entpackt werden"))
     }
 }
 
@@ -789,8 +929,9 @@ pub fn create_archive(
     destination: &Path,
     source_dir: &Path,
     sources: &[PathBuf],
+    progress: &Progress,
 ) -> io::Result<()> {
-    match create_archive_local(destination, source_dir, sources) {
+    match create_archive_local(destination, source_dir, sources, progress) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             let mut args = vec![destination.as_os_str(), source_dir.as_os_str()];
             args.extend(sources.iter().map(|source| source.as_os_str()));
@@ -804,6 +945,7 @@ fn create_archive_local(
     destination: &Path,
     source_dir: &Path,
     sources: &[PathBuf],
+    progress: &Progress,
 ) -> io::Result<()> {
     if sources.is_empty() {
         return Err(io::Error::new(
@@ -845,8 +987,9 @@ fn create_archive_local(
     );
     let mut command = match kind {
         ArchiveKind::Zip => {
-            let mut command = Command::new("zip");
-            command.arg("-r").arg("-q").arg(&staged_archive).arg("--");
+            // -y speichert Symlinks als Links, statt ihren Zielen zu folgen.
+            let mut command = tool("zip");
+            command.arg("-ryq").arg(&staged_archive).arg("--");
             command
         }
         ArchiveKind::Tar => {
@@ -855,7 +998,8 @@ fn create_archive_local(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_ascii_lowercase();
-            let mut command = Command::new("tar");
+            let mut command = tool("tar");
+            command.arg("--no-unquote");
             if filename.ends_with(".tar.xz") || filename.ends_with(".txz") {
                 command.arg("-cJf");
             } else if filename.ends_with(".tar.bz2")
@@ -882,14 +1026,9 @@ fn create_archive_local(
         command.current_dir(source_dir);
     }
     command.args(names);
-    let output = command.output()?;
+    let output = run_tool(command, progress)?;
     if !output.status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .next()
-                .unwrap_or("Archiv konnte nicht erstellt werden"),
-        ));
+        return Err(tool_error(&output, "Archiv konnte nicht erstellt werden"));
     }
     rename(&staged_archive, destination)
 }
@@ -898,8 +1037,13 @@ fn create_archive_local(
 ///
 /// Vorhandene Archivpfade werden nicht überschrieben. Änderungen werden in einer
 /// temporären Kopie vorbereitet und erst nach erfolgreichem Abschluss atomar ersetzt.
-pub fn add_to_archive(archive: &Path, source_dir: &Path, sources: &[PathBuf]) -> io::Result<()> {
-    match add_to_archive_local(archive, source_dir, sources) {
+pub fn add_to_archive(
+    archive: &Path,
+    source_dir: &Path,
+    sources: &[PathBuf],
+    progress: &Progress,
+) -> io::Result<()> {
+    match add_to_archive_local(archive, source_dir, sources, progress) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             let mut args = vec![archive.as_os_str(), source_dir.as_os_str()];
             args.extend(sources.iter().map(|source| source.as_os_str()));
@@ -909,7 +1053,12 @@ pub fn add_to_archive(archive: &Path, source_dir: &Path, sources: &[PathBuf]) ->
     }
 }
 
-fn add_to_archive_local(archive: &Path, source_dir: &Path, sources: &[PathBuf]) -> io::Result<()> {
+fn add_to_archive_local(
+    archive: &Path,
+    source_dir: &Path,
+    sources: &[PathBuf],
+    progress: &Progress,
+) -> io::Result<()> {
     if sources.is_empty() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -952,11 +1101,11 @@ fn add_to_archive_local(archive: &Path, source_dir: &Path, sources: &[PathBuf]) 
                 .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ungültiger Archiv-Eintrag"))
         })
         .collect::<io::Result<Vec<_>>>()?;
-    let existing = list_archive(archive)?;
+    let existing = list_archive(archive, progress)?;
     for name in &names {
         let name = name.to_string_lossy();
         if existing.iter().any(|entry| {
-            let entry = entry.trim_end_matches('/');
+            let entry = entry.trim_start_matches("./").trim_end_matches('/');
             entry == name || entry.starts_with(&format!("{name}/"))
         }) {
             return Err(io::Error::new(
@@ -979,15 +1128,15 @@ fn add_to_archive_local(archive: &Path, source_dir: &Path, sources: &[PathBuf]) 
     fs::copy(archive, stage.path())?;
     let mut command = match kind {
         ArchiveKind::Zip => {
-            let mut command = Command::new("zip");
-            command.arg("-r").arg("-q").arg(stage.path()).arg("--");
+            let mut command = tool("zip");
+            command.arg("-ryq").arg(stage.path()).arg("--");
             command.current_dir(source_dir);
             command
         }
         ArchiveKind::Tar => {
-            let mut command = Command::new("tar");
+            let mut command = tool("tar");
             command
-                .arg("-rf")
+                .args(["--no-unquote", "-rf"])
                 .arg(stage.path())
                 .arg("-C")
                 .arg(source_dir)
@@ -996,13 +1145,11 @@ fn add_to_archive_local(archive: &Path, source_dir: &Path, sources: &[PathBuf]) 
         }
     };
     command.args(names);
-    let output = command.output()?;
+    let output = run_tool(command, progress)?;
     if !output.status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .next()
-                .unwrap_or("Einträge konnten nicht zum Archiv hinzugefügt werden"),
+        return Err(tool_error(
+            &output,
+            "Einträge konnten nicht zum Archiv hinzugefügt werden",
         ));
     }
     fs::rename(stage.path(), archive)
@@ -1043,7 +1190,7 @@ fn read_dir_impl(
         }
         if let Some(mut entry) = Entry::from_path(item.path(), name) {
             if include_directory_stats && entry.is_dir && !entry.is_symlink {
-                match directory_stats(&entry.path) {
+                match directory_stats(&entry.path, &Progress::default()) {
                     Ok((bytes, count)) => {
                         entry.size = bytes;
                         entry.directory_items = Some(count);
@@ -1075,10 +1222,11 @@ fn read_dir_impl(
 /// Es werden alle Einträge einschließlich versteckter Dateien gezählt. Symlinks
 /// zählen als ein Eintrag, ihre Ziele werden jedoch niemals verfolgt. Ist ein
 /// Unterverzeichnis nicht lesbar, wird die Statistik als nicht verfügbar markiert.
-pub fn directory_stats(root: &Path) -> io::Result<(u64, usize)> {
+pub fn directory_stats(root: &Path, progress: &Progress) -> io::Result<(u64, usize)> {
     let mut pending = vec![root.to_path_buf()];
     let (mut bytes, mut count) = (0u64, 0usize);
     while let Some(directory) = pending.pop() {
+        progress.check()?;
         for item in fs::read_dir(&directory)? {
             let item = item?;
             let path = item.path();
@@ -1175,7 +1323,7 @@ pub fn relative_age(modified: Option<SystemTime>, now: SystemTime) -> String {
         60..=3_599 => format!("{}m", secs / 60),
         3_600..=86_399 => format!("{}h", secs / 3_600),
         86_400..=2_591_999 => format!("{}d", secs / 86_400),
-        2_592_000..=31_103_999 => format!("{}mo", secs / 2_592_000),
+        2_592_000..=31_535_999 => format!("{}mo", secs / 2_592_000),
         _ => format!("{}y", secs / 31_536_000),
     }
 }
@@ -1284,6 +1432,48 @@ pub fn make_archive_mount_writable(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Temporäres Verzeichnis eines schreibgeschützt entpackten Archivs. Beim
+/// Verwerfen werden die Schreibrechte wiederhergestellt und alles entfernt.
+#[derive(Debug)]
+pub struct ArchiveDir(tempfile::TempDir);
+
+impl ArchiveDir {
+    /// Entpackt `archive` in ein privates, schreibgeschütztes Verzeichnis.
+    pub fn extract(archive: &Path, progress: &Progress) -> io::Result<Self> {
+        let dir = Self(tempfile::TempDir::new()?);
+        extract_archive(archive, dir.path(), progress)?;
+        make_archive_files_read_only(dir.path())?;
+        Ok(dir)
+    }
+
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for ArchiveDir {
+    fn drop(&mut self) {
+        let _ = make_archive_mount_writable(self.0.path());
+    }
+}
+
+/// Gibt dem Eigentümer Schreibrechte auf eine Kopie aus einem Archiv zurück.
+pub fn add_owner_write(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() {
+        return Ok(());
+    }
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() | 0o200);
+    fs::set_permissions(path, permissions)?;
+    if metadata.is_dir() {
+        for item in fs::read_dir(path)? {
+            add_owner_write(&item?.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Existiert etwas an diesem Pfad? Symlinks werden nicht verfolgt.
 pub fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
@@ -1312,11 +1502,6 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Benennt atomar um, ohne ein bestehendes Ziel zu überschreiben.
-///
-/// Linux' RENAME_NOREPLACE schließt das klassische TOCTOU-Fenster zwischen
-/// Existenzprüfung und Rename. Auch ein konkurrierender Prozess kann das Ziel
-/// dadurch nicht unbemerkt ersetzen.
 /// Setzt Unix-Modusbits ohne Symlinkziele zu verfolgen.
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     if mode > 0o7777 {
@@ -1343,6 +1528,11 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     fs::set_permissions(path, permissions)
 }
 
+/// Benennt atomar um, ohne ein bestehendes Ziel zu überschreiben.
+///
+/// Linux' RENAME_NOREPLACE schließt das klassische TOCTOU-Fenster zwischen
+/// Existenzprüfung und Rename. Auch ein konkurrierender Prozess kann das Ziel
+/// dadurch nicht unbemerkt ersetzen.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     match rustix::fs::renameat_with(
         rustix::fs::CWD,
@@ -1395,8 +1585,8 @@ pub fn unique_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
 /// Daten werden zunächst in einer zufällig benannten temporären Datei bzw.
 /// einem temporären Verzeichnis neben dem Ziel aufgebaut und erst nach
 /// erfolgreichem Abschluss atomar und ohne Überschreiben veröffentlicht.
-pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
-    match copy_path_local(src, dest) {
+pub fn copy_path(src: &Path, dest: &Path, progress: &Progress) -> io::Result<()> {
+    match copy_path_local(src, dest, progress) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             helper_unit("copy", &[src.as_os_str(), dest.as_os_str()])
         }
@@ -1404,7 +1594,8 @@ pub fn copy_path(src: &Path, dest: &Path) -> io::Result<()> {
     }
 }
 
-fn copy_path_local(src: &Path, dest: &Path) -> io::Result<()> {
+fn copy_path_local(src: &Path, dest: &Path, progress: &Progress) -> io::Result<()> {
+    progress.check()?;
     let meta = fs::symlink_metadata(src)?;
     let kind = meta.file_type();
     let parent = dest
@@ -1422,7 +1613,13 @@ fn copy_path_local(src: &Path, dest: &Path) -> io::Result<()> {
     }
 
     if kind.is_dir() {
-        if dest.starts_with(src) {
+        // Über Symlinks kann das Ziel auch dann im Quellordner liegen, wenn die
+        // Pfade es nicht zeigen; die Kopie würde sich sonst endlos selbst enthalten.
+        let inside_itself = match (parent.canonicalize(), src.canonicalize()) {
+            (Ok(parent), Ok(src)) => parent.starts_with(src),
+            _ => false,
+        };
+        if inside_itself || dest.starts_with(src) {
             return Err(io::Error::new(
                 ErrorKind::InvalidInput,
                 "Ordner kann nicht in sich selbst kopiert werden",
@@ -1431,7 +1628,7 @@ fn copy_path_local(src: &Path, dest: &Path) -> io::Result<()> {
         let stage = tempfile::Builder::new()
             .prefix(".lumen-copy-")
             .tempdir_in(parent)?;
-        if let Err(error) = copy_dir_contents(src, stage.path()) {
+        if let Err(error) = copy_dir_contents(src, stage.path(), progress) {
             cleanup_partial(stage.path());
             return Err(error);
         }
@@ -1443,11 +1640,20 @@ fn copy_path_local(src: &Path, dest: &Path) -> io::Result<()> {
     }
 
     if kind.is_file() {
-        let mut input = File::open(src)?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        io::copy(&mut input, staged.as_file_mut())?;
-        staged.as_file_mut().flush()?;
+        let input = File::open(src)?;
+        let mut staged = tempfile::Builder::new()
+            .prefix(".lumen-copy-")
+            .tempfile_in(parent)?;
+        loop {
+            progress.check()?;
+            let copied = io::copy(&mut (&input).take(COPY_CHUNK), staged.as_file_mut())?;
+            if copied == 0 {
+                break;
+            }
+            progress.add_bytes(copied);
+        }
         staged.as_file().set_permissions(meta.permissions())?;
+        keep_modified(staged.as_file(), &meta);
         staged
             .persist_noclobber(dest)
             .map(|_| ())
@@ -1461,12 +1667,22 @@ fn copy_path_local(src: &Path, dest: &Path) -> io::Result<()> {
     ))
 }
 
+/// Überträgt die Änderungszeit; manche Dateisysteme unterstützen das nicht.
+fn keep_modified(file: &File, meta: &fs::Metadata) {
+    if let Ok(modified) = meta.modified() {
+        let _ = file.set_modified(modified);
+    }
+}
+
 /// Befüllt ein bereits exklusiv angelegtes temporäres Verzeichnis.
-fn copy_dir_contents(src: &Path, dest: &Path) -> io::Result<()> {
+fn copy_dir_contents(src: &Path, dest: &Path, progress: &Progress) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     for item in fs::read_dir(src)? {
         let item = item?;
-        copy_path(&item.path(), &dest.join(item.file_name()))?;
+        copy_path(&item.path(), &dest.join(item.file_name()), progress)?;
+    }
+    if let Ok(directory) = File::open(dest) {
+        keep_modified(&directory, &meta);
     }
     fs::set_permissions(dest, meta.permissions())
 }
@@ -1493,8 +1709,8 @@ fn cleanup_partial(path: &Path) {
 }
 
 /// Verschiebt; über Dateisystemgrenzen hinweg durch sicheres Kopieren und Löschen.
-pub fn move_path(src: &Path, dest: &Path) -> io::Result<()> {
-    match move_path_local(src, dest) {
+pub fn move_path(src: &Path, dest: &Path, progress: &Progress) -> io::Result<()> {
+    match move_path_local(src, dest, progress) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             helper_unit("move", &[src.as_os_str(), dest.as_os_str()])
         }
@@ -1502,10 +1718,10 @@ pub fn move_path(src: &Path, dest: &Path) -> io::Result<()> {
     }
 }
 
-fn move_path_local(src: &Path, dest: &Path) -> io::Result<()> {
+fn move_path_local(src: &Path, dest: &Path, progress: &Progress) -> io::Result<()> {
     match rename(src, dest) {
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {
-            copy_path(src, dest)?;
+            copy_path(src, dest, progress)?;
             remove_path(src)
         }
         other => other,
@@ -1530,7 +1746,7 @@ fn remove_path_local(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Verschiebt in den Papierkorb (über `gio trash`, auf Fedora in `glib2` enthalten).
+/// Datenverzeichnis des Benutzers nach XDG; darin liegt der Papierkorb.
 fn user_data_home() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("XDG_DATA_HOME") {
         let path = PathBuf::from(path);
@@ -1553,7 +1769,9 @@ fn ensure_real_directory(path: &Path) -> io::Result<()> {
                 path.display()
             ),
         )),
-        Err(error) if error.kind() == ErrorKind::NotFound => fs::create_dir(path),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            fs::DirBuilder::new().mode(0o700).create(path)
+        }
         Err(error) => Err(error),
     }
 }
@@ -1582,11 +1800,41 @@ fn encoded_trash_path(path: &Path) -> String {
     encoded
 }
 
-fn trash_as_invoker(path: &Path, data_home: &Path) -> io::Result<()> {
+/// Ein Eintrag im Papierkorb, der sich wiederherstellen lässt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashedItem {
+    pub original: PathBuf,
+    target: PathBuf,
+    info: PathBuf,
+}
+
+/// Holt einen Eintrag an seinen ursprünglichen Ort zurück, ohne etwas zu überschreiben.
+pub fn restore_trashed(item: &TrashedItem, progress: &Progress) -> io::Result<()> {
+    move_path(&item.target, &item.original, progress)?;
+    // Ohne die Datei wäre der Rest-Eintrag nur eine verwaiste Notiz.
+    let _ = remove_path(&item.info);
+    Ok(())
+}
+
+/// Verschiebt nach der freedesktop.org-Spezifikation in den Papierkorb unter
+/// `data_home`. Im sudo-Helfer (`as_invoker`) gehen neue Objekte an den Aufrufer.
+fn trash_native(
+    path: &Path,
+    data_home: &Path,
+    as_invoker: bool,
+    progress: &Progress,
+) -> io::Result<TrashedItem> {
+    let give_to_invoker = |path: &Path, recursive: bool| {
+        if as_invoker {
+            chown_to_invoker(path, recursive)
+        } else {
+            Ok(())
+        }
+    };
     let (files, info) = ensure_trash_directories(data_home)?;
-    chown_to_invoker(files.parent().unwrap_or(&files), false)?;
-    chown_to_invoker(&files, false)?;
-    chown_to_invoker(&info, false)?;
+    give_to_invoker(files.parent().unwrap_or(&files), false)?;
+    give_to_invoker(&files, false)?;
+    give_to_invoker(&info, false)?;
 
     let original = if path.is_absolute() {
         path.to_path_buf()
@@ -1594,6 +1842,21 @@ fn trash_as_invoker(path: &Path, data_home: &Path) -> io::Result<()> {
         std::env::current_dir()?.join(path)
     };
     let metadata = fs::symlink_metadata(&original)?;
+    let resolved = match (original.parent(), original.file_name()) {
+        (Some(parent), Some(name)) => parent.canonicalize()?.join(name),
+        _ => original.clone(),
+    };
+    if files.starts_with(&resolved) {
+        return Err(io::Error::other("Eintrag enthält den Papierkorb selbst"));
+    }
+    if files
+        .parent()
+        .is_some_and(|root| resolved.starts_with(root))
+    {
+        return Err(io::Error::other(
+            "Eintrag liegt bereits im Papierkorb (D löscht endgültig)",
+        ));
+    }
     let source_device = metadata.dev();
     let trash_device = fs::metadata(&files)?.dev();
     let base_name = original.file_name().unwrap_or_else(|| OsStr::new("item"));
@@ -1661,71 +1924,82 @@ fn trash_as_invoker(path: &Path, data_home: &Path) -> io::Result<()> {
         io::Error::other("Temporäre Papierkorb-Metadaten konnten nicht angelegt werden")
     })?;
 
-    if let Err(error) = move_path(&original, &target) {
+    if let Err(error) = move_path(&original, &target, progress) {
         let _ = fs::remove_file(&temp_info);
         return Err(error);
     }
     if source_device != trash_device {
-        if let Err(error) = chown_to_invoker(&target, true) {
-            let _ = move_path(&target, &original);
+        if let Err(error) = give_to_invoker(&target, true) {
+            let _ = move_path(&target, &original, &Progress::default());
             let _ = fs::remove_file(&temp_info);
             return Err(error);
         }
     }
     if let Err(error) = rename(&temp_info, &info_path) {
-        let _ = move_path(&target, &original);
+        let _ = move_path(&target, &original, &Progress::default());
         let _ = fs::remove_file(&temp_info);
         return Err(error);
     }
-    if let Err(error) = chown_to_invoker(&info_path, false) {
-        let _ = move_path(&target, &original);
+    if let Err(error) = give_to_invoker(&info_path, false) {
+        let _ = move_path(&target, &original, &Progress::default());
         let _ = fs::remove_file(&info_path);
         return Err(error);
     }
-    Ok(())
+    Ok(TrashedItem {
+        original,
+        target,
+        info: info_path,
+    })
 }
 
-fn trash_local(path: &Path) -> io::Result<()> {
-    let output = Command::new("gio")
+fn trash_with_gio(path: &Path) -> io::Result<()> {
+    let output = tool("gio")
         .arg("trash")
         .arg("--")
         .arg(path)
         .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                io::Error::new(ErrorKind::NotFound, "„gio“ nicht gefunden (Paket glib2)")
-            } else {
-                error
-            }
-        })?;
+        .output()?;
     if output.status.success() {
-        return Ok(());
+        Ok(())
+    } else {
+        Err(tool_error(&output, "Papierkorb nicht verfügbar"))
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let reason = stderr
-        .lines()
-        .next()
-        .unwrap_or("Papierkorb nicht verfügbar");
-    Err(io::Error::other(reason.to_owned()))
 }
 
-fn is_permission_failure(error: &io::Error) -> bool {
-    let message = error.to_string().to_ascii_lowercase();
-    message.contains("permission denied") || message.contains("operation not permitted")
+/// Verschiebt in den Papierkorb und liefert, was zum Wiederherstellen nötig ist.
+pub fn trash(path: &Path, progress: &Progress) -> io::Result<Option<TrashedItem>> {
+    trash_to(path, &user_data_home()?, progress)
 }
 
-pub fn trash(path: &Path) -> io::Result<()> {
-    match trash_local(path) {
-        Err(error)
-            if admin_session_active()
-                && (error.kind() == ErrorKind::NotFound || is_permission_failure(&error)) =>
-        {
-            let data_home = user_data_home()?;
-            ensure_trash_directories(&data_home)?;
-            helper_unit("trash", &[path.as_os_str(), data_home.as_os_str()])
+/// Auf dem Dateisystem des Papierkorbs genügt ein Umbenennen. Andere Laufwerke
+/// haben eigene Papierkörbe, um die sich `gio` kümmert; ohne `gio` wird in den
+/// persönlichen Papierkorb kopiert.
+fn trash_to(path: &Path, data_home: &Path, progress: &Progress) -> io::Result<Option<TrashedItem>> {
+    let (files, _) = ensure_trash_directories(data_home)?;
+    if fs::symlink_metadata(path)?.dev() == fs::metadata(&files)?.dev() {
+        return trash_native(path, data_home, false, progress).map(Some);
+    }
+    match trash_with_gio(path) {
+        Ok(()) => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            trash_native(path, data_home, false, progress).map(Some)
         }
-        result => result,
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && admin_session_active() => {
+            let output = helper_output("trash", &[path.as_os_str(), data_home.as_os_str()])?;
+            let mut fields = output
+                .stdout
+                .split(|byte| *byte == 0)
+                .map(|field| PathBuf::from(OsString::from_vec(field.to_vec())));
+            Ok(fields
+                .next()
+                .zip(fields.next())
+                .map(|(target, info)| TrashedItem {
+                    original: path.to_path_buf(),
+                    target,
+                    info,
+                }))
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -1853,7 +2127,7 @@ mod tests {
         for unsafe_path in ["../outside", "nested/../../outside", "/etc/passwd"] {
             let error = super::validate_archive_member(std::path::Path::new(unsafe_path))
                 .expect_err("unsicherer Archivpfad muss abgewiesen werden");
-            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         }
     }
 
@@ -1882,7 +2156,7 @@ mod tests {
         fs::write(outside.join("not-counted"), "a much larger file")?;
         symlink(&outside, root.join("linked"))?;
 
-        assert_eq!(directory_stats(&root)?, (7, 4));
+        assert_eq!(directory_stats(&root, &Progress::default())?, (7, 4));
         let entries = read_dir_with_stats(tmp.path(), false)?;
         let folder = entries
             .iter()
@@ -1903,18 +2177,23 @@ mod tests {
         fs::create_dir(&source)?;
         fs::write(source.join("file.txt"), "archive data")?;
         let archive = tmp.path().join("bundle.tar.gz");
-        create_archive(&archive, tmp.path(), std::slice::from_ref(&source))?;
-        let entries = list_archive(&archive)?;
+        create_archive(
+            &archive,
+            tmp.path(),
+            std::slice::from_ref(&source),
+            &Progress::default(),
+        )?;
+        let entries = list_archive(&archive, &Progress::default())?;
         assert!(entries.iter().any(|entry| entry == "source/file.txt"));
 
         let destination = tmp.path().join("extracted");
         fs::create_dir(&destination)?;
-        extract_archive(&archive, &destination)?;
+        extract_archive(&archive, &destination, &Progress::default())?;
         let extracted = destination.join("source/file.txt");
         assert_eq!(fs::read_to_string(&extracted)?, "archive data");
 
         fs::write(&extracted, "keep existing data")?;
-        assert!(extract_archive(&archive, &destination).is_err());
+        assert!(extract_archive(&archive, &destination, &Progress::default()).is_err());
         assert_eq!(fs::read_to_string(extracted)?, "keep existing data");
         Ok(())
     }
@@ -1944,9 +2223,9 @@ mod tests {
             return Ok(());
         }
 
-        let error = extract_archive(&archive, &destination)
+        let error = extract_archive(&archive, &destination, &Progress::default())
             .expect_err("Traversal-Eintrag muss vor dem Entpacken abgewiesen werden");
-        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(!tmp.path().join("escape.txt").exists());
         assert!(!destination.join("escape.txt").exists());
         Ok(())
@@ -1977,9 +2256,9 @@ mod tests {
             .output()?;
         assert!(output.status.success());
 
-        let error = extract_archive(&archive, &destination)
+        let error = extract_archive(&archive, &destination, &Progress::default())
             .expect_err("Symlink im Zielpfad muss abgewiesen werden");
-        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(!outside.join("escape.txt").exists());
         Ok(())
     }
@@ -2006,9 +2285,9 @@ mod tests {
             .output()?;
         assert!(output.status.success());
 
-        let error = extract_archive(&archive, &destination)
+        let error = extract_archive(&archive, &destination, &Progress::default())
             .expect_err("Symlink-Eintrag muss abgewiesen werden");
-        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(!destination.join("link").exists());
         Ok(())
     }
@@ -2024,12 +2303,30 @@ mod tests {
         fs::write(&first, "one")?;
         fs::write(&second, "two")?;
         let archive = tmp.path().join("bundle.tar");
-        create_archive(&archive, tmp.path(), std::slice::from_ref(&first))?;
-        add_to_archive(&archive, tmp.path(), std::slice::from_ref(&second))?;
-        let entries = list_archive(&archive)?;
+        create_archive(
+            &archive,
+            tmp.path(),
+            std::slice::from_ref(&first),
+            &Progress::default(),
+        )?;
+        add_to_archive(
+            &archive,
+            tmp.path(),
+            std::slice::from_ref(&second),
+            &Progress::default(),
+        )?;
+        let entries = list_archive(&archive, &Progress::default())?;
         assert!(entries.iter().any(|entry| entry == "first.txt"));
         assert!(entries.iter().any(|entry| entry == "second.txt"));
-        assert!(add_to_archive(&archive, tmp.path(), std::slice::from_ref(&first)).is_err());
+        assert!(
+            add_to_archive(
+                &archive,
+                tmp.path(),
+                std::slice::from_ref(&first),
+                &Progress::default()
+            )
+            .is_err()
+        );
         Ok(())
     }
 
@@ -2046,9 +2343,19 @@ mod tests {
         fs::write(&first, "one")?;
         fs::write(&second, "two")?;
         let archive = tmp.path().join("bundle.zip");
-        create_archive(&archive, tmp.path(), std::slice::from_ref(&first))?;
-        add_to_archive(&archive, tmp.path(), std::slice::from_ref(&second))?;
-        let entries = list_archive(&archive)?;
+        create_archive(
+            &archive,
+            tmp.path(),
+            std::slice::from_ref(&first),
+            &Progress::default(),
+        )?;
+        add_to_archive(
+            &archive,
+            tmp.path(),
+            std::slice::from_ref(&second),
+            &Progress::default(),
+        )?;
+        let entries = list_archive(&archive, &Progress::default())?;
         assert!(entries.iter().any(|entry| entry == "first.txt"));
         assert!(entries.iter().any(|entry| entry == "second.txt"));
         Ok(())
@@ -2083,8 +2390,8 @@ mod tests {
             .output()?;
         assert!(append.status.success());
 
-        let error =
-            list_archive(&archive).expect_err("doppelte Archivpfade müssen abgewiesen werden");
+        let error = list_archive(&archive, &Progress::default())
+            .expect_err("doppelte Archivpfade müssen abgewiesen werden");
         assert_eq!(error.kind(), ErrorKind::InvalidData);
         Ok(())
     }
@@ -2101,14 +2408,227 @@ mod tests {
         fs::create_dir(&source)?;
         fs::write(source.join("inside.txt"), "zip payload")?;
         let archive = tmp.path().join("sample.zip");
-        create_archive(&archive, &source, &[source.join("inside.txt")])?;
+        create_archive(
+            &archive,
+            &source,
+            &[source.join("inside.txt")],
+            &Progress::default(),
+        )?;
         let destination = tmp.path().join("destination");
         fs::create_dir(&destination)?;
-        extract_archive(&archive, &destination)?;
+        extract_archive(&archive, &destination, &Progress::default())?;
         assert_eq!(
             fs::read_to_string(destination.join("inside.txt"))?,
             "zip payload"
         );
+        Ok(())
+    }
+
+    /// Baut ein ZIP-Verzeichnis mit einem Eintrag ohne Unix-Typbits.
+    fn zip_without_type_bits(name: &str, claimed_size: u32) -> Vec<u8> {
+        let name_len = u16::try_from(name.len()).unwrap_or(0).to_le_bytes();
+        let mut common = Vec::new();
+        common.extend([0u8; 12]); // Flags, Methode, Zeit, Datum, CRC
+        common.extend(1u32.to_le_bytes());
+        common.extend(claimed_size.to_le_bytes());
+        common.extend(name_len);
+        common.extend([0u8; 2]);
+
+        let mut zip = b"PK\x03\x04\x14\x00".to_vec();
+        zip.extend(&common);
+        zip.extend(name.as_bytes());
+        zip.push(b'x');
+        let directory = u32::try_from(zip.len()).unwrap_or(0);
+        zip.extend(b"PK\x01\x02\x14\x03\x14\x00");
+        zip.extend(&common);
+        zip.extend([0u8; 6]); // Kommentar, Datenträger, interne Attribute
+        zip.extend((0o600u32 << 16).to_le_bytes());
+        zip.extend(0u32.to_le_bytes());
+        zip.extend(name.as_bytes());
+        let directory_len = u32::try_from(zip.len()).unwrap_or(0) - directory;
+        zip.extend(b"PK\x05\x06\x00\x00\x00\x00\x01\x00\x01\x00");
+        zip.extend(directory_len.to_le_bytes());
+        zip.extend(directory.to_le_bytes());
+        zip.extend([0u8; 2]);
+        zip
+    }
+
+    #[test]
+    fn zip_entries_without_type_bits_count_towards_the_size_limit() -> io::Result<()> {
+        if Command::new("zipinfo").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let check = |size| {
+            let archive = tmp.path().join("plain.zip");
+            fs::write(&archive, zip_without_type_bits("a.txt", size))?;
+            validate_archive_types(&archive, ArchiveKind::Zip, 1, &Progress::default())
+        };
+        check(1)?;
+        let error = check(3_000_000_000).expect_err("Größenlimit muss greifen");
+        assert!(error.to_string().contains("Sicherheitslimit"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn zip_names_with_wildcards_open_exactly_that_archive() -> io::Result<()> {
+        if Command::new("zip").arg("-v").output().is_err()
+            || Command::new("unzip").arg("-v").output().is_err()
+        {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        let progress = Progress::default();
+        for (archive, member) in [("a1.zip", "wrong.txt"), ("a[1].zip", "right.txt")] {
+            let source = tmp.path().join(member);
+            fs::write(&source, member)?;
+            create_archive(&tmp.path().join(archive), tmp.path(), &[source], &progress)?;
+        }
+        let archive = tmp.path().join("a[1].zip");
+        assert_eq!(list_archive(&archive, &progress)?, ["right.txt"]);
+        let destination = tmp.path().join("out");
+        fs::create_dir(&destination)?;
+        extract_archive(&archive, &destination, &progress)?;
+        assert!(destination.join("right.txt").exists());
+        assert!(!destination.join("wrong.txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn tar_listing_keeps_umlauts_and_backslashes() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let names = ["grün.txt", "a\\b"];
+        let sources: Vec<PathBuf> = names.iter().map(|name| tmp.path().join(name)).collect();
+        for source in &sources {
+            fs::write(source, "x")?;
+        }
+        let archive = tmp.path().join("names.tar");
+        create_archive(&archive, tmp.path(), &sources, &Progress::default())?;
+        assert_eq!(list_archive(&archive, &Progress::default())?, names);
+        Ok(())
+    }
+
+    #[test]
+    fn tar_of_current_directory_can_be_extracted() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let source = tmp.path().join("source");
+        let destination = tmp.path().join("out");
+        fs::create_dir(&source)?;
+        fs::create_dir(&destination)?;
+        fs::write(source.join("a.txt"), "a")?;
+        let archive = tmp.path().join("dot.tar");
+        let status = Command::new("tar")
+            .arg("-cf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg(".")
+            .status()?;
+        assert!(status.success());
+        extract_archive(&archive, &destination, &Progress::default())?;
+        assert_eq!(fs::read_to_string(destination.join("a.txt"))?, "a");
+        Ok(())
+    }
+
+    #[test]
+    fn trashed_entries_can_be_restored_without_overwriting() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let data_home = tmp.path().join("data");
+        let progress = Progress::default();
+        let file = tmp.path().join("notiz.txt");
+        fs::write(&file, "alt")?;
+        let item = trash_to(&file, &data_home, &progress)?
+            .ok_or_else(|| io::Error::other("Papierkorb-Eintrag fehlt"))?;
+        assert!(!exists(&file) && exists(&item.info));
+
+        fs::write(&file, "neu")?;
+        assert!(restore_trashed(&item, &progress).is_err());
+        assert_eq!(fs::read_to_string(&file)?, "neu");
+
+        fs::remove_file(&file)?;
+        restore_trashed(&item, &progress)?;
+        assert_eq!(fs::read_to_string(&file)?, "alt");
+        assert!(!exists(&item.info) && !exists(&item.target));
+
+        // Der Papierkorb selbst und sein Inhalt sind keine gültigen Ziele.
+        assert!(trash_to(&data_home, &data_home, &progress).is_err());
+        assert!(trash_to(&data_home.join("Trash/files"), &data_home, &progress).is_err());
+        assert!(data_home.join("Trash/files").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn copy_into_itself_through_a_symlink_is_rejected() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("inner"))?;
+        let link = tmp.path().join("link");
+        symlink(src.join("inner"), &link)?;
+        let error = copy_path(&src, &link.join("copy"), &Progress::default()).err();
+        assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::InvalidInput));
+        assert_eq!(fs::read_dir(src.join("inner"))?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_copy_leaves_nothing_behind() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let src = tmp.path().join("src");
+        fs::create_dir(&src)?;
+        fs::write(src.join("file"), "data")?;
+        let progress = Progress::default();
+        progress.cancel();
+        let error = copy_path(&src, &tmp.path().join("dest"), &progress).err();
+        assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::Interrupted));
+        assert_eq!(fs::read_dir(tmp.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_tools_are_stopped() {
+        let progress = std::sync::Arc::new(Progress::default());
+        let canceller = std::sync::Arc::clone(&progress);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            canceller.cancel();
+        });
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let started = std::time::Instant::now();
+        let error = run_tool(command, &progress).err();
+        assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::Interrupted));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn copies_keep_the_modification_time() -> io::Result<()> {
+        let tmp = TempDir::new()?;
+        let src = tmp.path().join("src");
+        fs::create_dir(&src)?;
+        fs::write(src.join("file"), "data")?;
+        let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        File::open(src.join("file"))?.set_modified(old)?;
+        File::open(&src)?.set_modified(old)?;
+        let dest = tmp.path().join("dest");
+        copy_path(&src, &dest, &Progress::default())?;
+        assert_eq!(fs::metadata(dest.join("file"))?.modified()?, old);
+        assert_eq!(fs::metadata(&dest)?.modified()?, old);
+        Ok(())
+    }
+
+    #[test]
+    fn content_search_reports_paths_relative_to_the_root() -> io::Result<()> {
+        if Command::new("rg").arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tmp = TempDir::new()?;
+        for dir in ["a", "b"] {
+            fs::create_dir(tmp.path().join(dir))?;
+            fs::write(tmp.path().join(dir).join("mod.rs"), "Suchwort")?;
+        }
+        let hits = search_content(tmp.path(), "suchwort", &Progress::default())?;
+        let names: Vec<&str> = hits.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["a/mod.rs", "b/mod.rs"]);
         Ok(())
     }
 
@@ -2151,6 +2671,7 @@ mod tests {
         assert_eq!(relative_age(ago(300), now), "5m");
         assert_eq!(relative_age(ago(7_200), now), "2h");
         assert_eq!(relative_age(ago(3 * 86_400), now), "3d");
+        assert_eq!(relative_age(ago(362 * 86_400), now), "12mo");
         assert_eq!(relative_age(ago(90 * 86_400), now), "3mo");
         assert_eq!(relative_age(ago(800 * 86_400), now), "2y");
         assert_eq!(relative_age(None, now), "–");
@@ -2253,7 +2774,7 @@ mod tests {
         symlink("sub/file.txt", src.join("link"))?;
 
         let dest = tmp.path().join("dest");
-        copy_path(&src, &dest)?;
+        copy_path(&src, &dest, &Progress::default())?;
         assert_eq!(fs::read_to_string(dest.join("sub/file.txt"))?, "inhalt");
         assert_eq!(fs::read_link(dest.join("link"))?, Path::new("sub/file.txt"));
         Ok(())
@@ -2264,7 +2785,7 @@ mod tests {
         let tmp = TempDir::new()?;
         let src = tmp.path().join("src");
         fs::create_dir(&src)?;
-        let error = copy_path(&src, &src.join("inner")).err();
+        let error = copy_path(&src, &src.join("inner"), &Progress::default()).err();
         assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::InvalidInput));
         Ok(())
     }
@@ -2290,7 +2811,7 @@ mod tests {
         let tmp = TempDir::new()?;
         let (src, dest) = (tmp.path().join("x"), tmp.path().join("y"));
         fs::write(&src, "x")?;
-        move_path(&src, &dest)?;
+        move_path(&src, &dest, &Progress::default())?;
         assert!(!exists(&src));
         assert_eq!(fs::read_to_string(&dest)?, "x");
         Ok(())
@@ -2332,7 +2853,7 @@ mod tests {
         fs::write(&src, "new contents")?;
         fs::write(&dest, "keep me")?;
 
-        let error = copy_path(&src, &dest).err();
+        let error = copy_path(&src, &dest, &Progress::default()).err();
         assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::AlreadyExists));
         assert_eq!(fs::read_to_string(&dest)?, "keep me");
         Ok(())
@@ -2348,7 +2869,7 @@ mod tests {
         fs::create_dir(&dest)?;
         fs::write(dest.join("keep"), "keep")?;
 
-        let error = copy_path(&src, &dest).err();
+        let error = copy_path(&src, &dest, &Progress::default()).err();
         assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::AlreadyExists));
         assert_eq!(fs::read_to_string(dest.join("keep"))?, "keep");
         assert!(!dest.join("new").exists());

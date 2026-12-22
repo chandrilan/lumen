@@ -7,7 +7,8 @@ CHECKSUMS="checksums.txt"
 PREFIX="${PREFIX:-${HOME:?HOME must be set}/.local}"
 BIN_DIR="$PREFIX/bin"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+trap 'rm -rf "$TMP_DIR"' EXIT
+trap 'exit 1' HUP INT TERM
 
 if [ "$(uname -s)" != "Linux" ]; then
   echo "Lumen unterstützt ausschließlich Linux." >&2

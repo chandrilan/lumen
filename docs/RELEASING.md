@@ -9,8 +9,8 @@ https://github.com/chandrilan/lumen/actions/workflows/release.yml
 
 1. Neue SemVer-Version ohne `v` festlegen, z. B. `1.2.0`.
 2. Dieselbe Version in `Cargo.toml` und beim Paket-Eintrag in `Cargo.lock` setzen.
-3. Den CLI-Versions-Smoke-Test in `.github/workflows/ci.yml` auf genau diese Version aktualisieren.
-4. Den passenden Abschnitt für die Version in `CHANGELOG.md` ergänzen.
+3. Die Versionsangaben in `README.md` und `docs/lumen.1` aktualisieren.
+4. Den Abschnitt `## [VERSION]` in `CHANGELOG.md` ergänzen; er wird zu den Release-Notizen.
 5. Alle Änderungen direkt nach `main` pushen.
 6. CI für den neuesten `main`-Commit prüfen. Nicht releasen, solange ein erforderlicher Job fehlschlägt oder noch läuft.
 7. Den obigen Release-Link öffnen, **Run workflow** wählen, als Branch `main` und als Version exakt die neue Versionsnummer ohne `v` eingeben.

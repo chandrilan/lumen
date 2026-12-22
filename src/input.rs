@@ -22,3 +22,10 @@ pub enum Key {
     /// Erkannte, aber nicht belegte Taste; wird ignoriert.
     Unknown,
 }
+
+/// Eine Eingabe des Benutzers: Tastendruck oder eingefügter Text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserInput {
+    Key(Key),
+    Paste(String),
+}

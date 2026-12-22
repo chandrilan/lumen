@@ -4,25 +4,25 @@ Diese Liste trennt automatisierte Prüfungen von manueller Qualifikation. Ein gr
 
 ## Automatisierte Gates
 
-- [ ] \`cargo deny check\`
-- [ ] \`cargo fmt --all -- --check\`
-- [ ] \`cargo clippy --all-targets -- -D warnings\`
-- [ ] \`cargo test --all-targets\`
-- [ ] \`cargo build --release --locked\`
-- [ ] \`cargo check --all-targets\` mit Rust 1.87
-- [ ] \`lumen --help\` und \`lumen --version\`
+- [ ] `cargo deny check`
+- [ ] `cargo fmt --all -- --check`
+- [ ] `cargo clippy --all-targets -- -D warnings`
+- [ ] `cargo test --all-targets`
+- [ ] `cargo build --release --locked`
+- [ ] `cargo check --all-targets` mit Rust 1.87
+- [ ] `lumen --help` und `lumen --version`
 - [ ] Release-Archiv und SHA-256-Prüfsumme erzeugt
 
 ## Manuelle Linux-Smoke-Tests
 
-- [ ] Start in einem frischen Terminal; Beenden mit \`q\` und \`Ctrl-C\`.
+- [ ] Start in einem frischen Terminal; Beenden mit `q` und `Ctrl-C`.
 - [ ] Start in Home, in einem leeren Verzeichnis und mit übergebenem Pfad.
 - [ ] Navigation in/aus Unterordnern und an der Wurzel.
 - [ ] Terminal während der Laufzeit verkleinern und vergrößern.
 - [ ] Schmales Terminal unter 50 Spalten und sehr geringe Höhe testen.
 - [ ] Live-Filter, versteckte Dateien und externe Änderungen mit Reload testen.
 - [ ] Erstellen, Umbenennen, Mehrfachauswahl, Kopieren, Verschieben und Konfliktfälle testen.
-- [ ] Papierkorb mit installiertem und fehlendem \`gio\` testen.
+- [ ] Papierkorb mit installiertem und fehlendem `gio` sowie Rückgängig (`u`) testen.
 - [ ] Endgültiges Löschen nur mit Wegwerf-Testdaten testen.
 - [ ] Symlinks, defekte Symlinks, nicht lesbare Ordner und nicht-UTF-8-Namen testen.
 - [ ] Große Verzeichnisse, große Dateien, Binärdateien und Spezialdateien testen.
@@ -45,10 +45,10 @@ Kein Release veröffentlichen, wenn eine automatisierte Prüfung fehlschlägt, D
 
 ## GitHub-Release auslösen
 
-1. Sicherstellen, dass \`main\` den gewünschten Release-Stand enthält und CI grün ist.
-2. Unter **Actions → Release → Run workflow** den Branch \`main\` wählen.
-3. Die Paketversion ohne Präfix eintragen (für diesen Stand: \`1.0.0\`).
+1. Sicherstellen, dass `main` den gewünschten Release-Stand enthält und CI grün ist.
+2. Unter **Actions → Release → Run workflow** den Branch `main` wählen.
+3. Die Paketversion ohne Präfix eintragen (z. B. `1.3.0`).
 4. Der Workflow prüft Version, Lizenz, Formatierung, Clippy, Tests, Rust 1.87 und den Release-Build.
-5. Erst nach allen Gates erzeugt er den annotierten Tag \`v1.0.0\`, baut das Archiv, prüft SHA-256 und veröffentlicht das GitHub-Release.
+5. Erst nach allen Gates erzeugt er den annotierten Tag `vVERSION`, baut das Archiv, prüft SHA-256 und veröffentlicht das GitHub-Release.
 
 Workflow: https://github.com/chandrilan/lumen/actions/workflows/release.yml

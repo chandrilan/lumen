@@ -8,14 +8,17 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers,
+};
 use crossterm::execute;
 use crossterm::style::ResetColor;
 use crossterm::terminal::{
     self, DisableLineWrap, EnableLineWrap, EnterAlternateScreen, LeaveAlternateScreen,
 };
 
-use crate::input::Key;
+use crate::input::{Key, UserInput};
 
 #[cfg(not(target_os = "linux"))]
 compile_error!("lumen unterstützt ausschließlich Linux.");
@@ -49,11 +52,17 @@ fn install_panic_hook() {
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            // Bricht nur ein Hintergrund-Thread ab, läuft die Oberfläche weiter
+            // und meldet den Fehler selbst.
+            if thread::current().name() != Some("main") {
+                return;
+            }
             let _ = terminal::disable_raw_mode();
             let mut stdout = io::stdout();
             let _ = execute!(
                 stdout,
                 ResetColor,
+                DisableBracketedPaste,
                 EnableLineWrap,
                 Show,
                 LeaveAlternateScreen
@@ -99,6 +108,7 @@ impl Terminal {
         if let Err(error) = execute!(
             stdout,
             EnterAlternateScreen,
+            EnableBracketedPaste,
             Hide,
             DisableLineWrap,
             ResetColor
@@ -106,6 +116,7 @@ impl Terminal {
             let _ = execute!(
                 stdout,
                 ResetColor,
+                DisableBracketedPaste,
                 EnableLineWrap,
                 Show,
                 LeaveAlternateScreen
@@ -166,6 +177,7 @@ impl Terminal {
         if let Err(error) = execute!(
             self.stdout,
             ResetColor,
+            DisableBracketedPaste,
             EnableLineWrap,
             Show,
             LeaveAlternateScreen
@@ -177,6 +189,7 @@ impl Terminal {
         let screen_restore = execute!(
             self.stdout,
             EnterAlternateScreen,
+            EnableBracketedPaste,
             Hide,
             DisableLineWrap,
             ResetColor
@@ -206,6 +219,7 @@ impl Terminal {
         if let Err(error) = execute!(
             self.stdout,
             ResetColor,
+            DisableBracketedPaste,
             EnableLineWrap,
             Show,
             LeaveAlternateScreen
@@ -233,6 +247,7 @@ impl Terminal {
         let screen_restore = execute!(
             self.stdout,
             EnterAlternateScreen,
+            EnableBracketedPaste,
             Hide,
             DisableLineWrap,
             ResetColor
@@ -254,15 +269,15 @@ impl Terminal {
         event::poll(Duration::from_millis(timeout_ms.max(0) as u64))
     }
 
-    /// Liest das nächste Ereignis und liefert nur Tastendrücke.
-    pub fn read_key(&self) -> io::Result<Option<Key>> {
-        let Event::Key(event) = event::read()? else {
-            return Ok(None);
-        };
-        if event.kind == KeyEventKind::Release {
-            return Ok(None);
-        }
-        Ok(Some(map_key(event)))
+    /// Liest das nächste Ereignis; Loslassen von Tasten u. Ä. wird ignoriert.
+    pub fn read_input(&self) -> io::Result<Option<UserInput>> {
+        Ok(match event::read()? {
+            Event::Key(event) if event.kind != KeyEventKind::Release => {
+                Some(UserInput::Key(map_key(event)))
+            }
+            Event::Paste(text) => Some(UserInput::Paste(text)),
+            _ => None,
+        })
     }
 }
 
@@ -271,6 +286,7 @@ impl Drop for Terminal {
         let _ = execute!(
             self.stdout,
             ResetColor,
+            DisableBracketedPaste,
             EnableLineWrap,
             Show,
             LeaveAlternateScreen

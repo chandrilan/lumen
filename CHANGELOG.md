@@ -1,19 +1,45 @@
 # Änderungsprotokoll
 
+Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog; Versionierung folgt Semantic Versioning.
+
 ## [Unreleased]
 
-### Bedienung und Vorschau
-- Änderungen im aktuellen Verzeichnis werden periodisch erkannt und automatisch neu geladen.
-- Datei-Kopier-, Verschiebe- und Löschvorgänge laufen im Hintergrund; Fortschritt wird angezeigt und Ctrl-X fordert den Abbruch nach dem aktuellen Dateisystemschritt an.
-- JSON-, CSV/TSV-, TOML- und YAML-Vorschauen sowie optionale PDF-/Audio-/Video-Metadaten über `pdfinfo` und `ffprobe`.
+## [1.3.0] – 2026-12-22
+
+### Neu
+- `u` macht Umbenennen, Verschieben und Papierkorb-Aktionen nach Rückfrage rückgängig (bis zu 20 Schritte pro Sitzung). Vorhandene Dateien werden dabei nicht überschrieben.
+- Kopieren, Verschieben, Löschen, Archivoperationen und Inhaltssuche laufen im Hintergrund. `Ctrl-X` bricht auch mitten in großen Dateien und Ordnern ab; kopierte Datenmenge und aktueller Eintrag werden angezeigt.
+- Ordnergrößen sowie Archiv-, PDF- und Medienvorschauen werden im Hintergrund ermittelt. `R`/`F5` berechnet die Ordnergrößen neu.
+- `J`/`K` verschieben die Vorschau; die Hilfe lässt sich auf kleinen Terminals blättern.
+- Der Papierkorb funktioniert auch ohne `gio`.
+- JSON-, CSV/TSV-, TOML- und YAML-Vorschauen, Hexdump für Binärdateien sowie optionale PDF-/Audio-/Video-Metadaten über `pdfinfo` und `ffprobe`.
 - Unix-Berechtigungseditor über `m` mit Oktalmodus; Symlinkziele werden nicht verändert.
-- Periodischer Verzeichnis-Watcher erkennt externe Änderungen im aktuellen Ordner.
+- Änderungen im aktuellen Ordner werden automatisch erkannt.
+- Treffer der Inhaltssuche zeigen ihren relativen Pfad.
 
-### Vorschau
-- Binärdateien erhalten eine begrenzte Hexdump-Vorschau mit Offset-, Hex- und ASCII-Spalte.
+### Behoben
+- `→`/`l` auf Textdateien tat nichts; jetzt öffnet sich wie dokumentiert die Standardanwendung.
+- Eingefügter Text wurde außerhalb von Eingabefeldern als Folge von Tastenkürzeln ausgeführt und konnte so Dateien löschen.
+- ZIP-Archive mit `[`, `*` oder `?` im Namen konnten ein anderes, ähnlich benanntes Archiv öffnen.
+- Nach vier geöffneten Archiven ließ sich bis zum Neustart kein weiteres öffnen.
+- Die Inhaltssuche schlug komplett fehl, sobald eine einzige Datei nicht lesbar war.
+- Dateinamen mit Umlauten oder Backslashes in TAR-Archiven, Archive mit `./`-Eintrag.
+- Kopien aus Archiven waren schreibgeschützt.
+- Ein Ordner konnte über einen Symlink endlos in sich selbst kopiert werden.
+- Kopien behalten ihre Änderungszeit.
+- Beenden während einer Dateioperation hinterließ temporäre Dateien; jetzt wird nachgefragt und aufgeräumt.
+- Eine während des Verschiebens neu gefüllte Zwischenablage ging verloren.
+- Favoriten mit nicht als UTF-8 darstellbaren Namen konnten die gesamte Liste löschen.
+- Tabs, deren Ordner nicht mehr existiert, öffnen den nächsten vorhandenen Ordner darüber.
+- Fehlerhafte Anzeige in Kopf- und Statuszeile bei schmalen Terminals, Altersangabe „0y“ kurz vor einem Jahr.
+- Die Bash-Completion lieferte nie Vorschläge.
 
-
-Alle relevanten Änderungen an Lumen werden hier dokumentiert. Das Format orientiert sich an Keep a Changelog; Versionierung folgt Semantic Versioning.
+### Sicherheit
+- ZIP-Einträge ohne Unix-Typangabe wurden beim Limit von 2 GiB nicht mitgezählt.
+- Archive mit Zeilenumbrüchen in Dateinamen werden abgewiesen, weil sie sich nicht zuverlässig prüfen lassen.
+- Beim Entpacken wird vorab auf vorhandene Dateien geprüft, statt sie bei ZIP stillschweigend auszulassen.
+- Neue ZIP-Archive speichern Symlinks als Links, statt deren Ziele aufzunehmen.
+- Die CI läuft nur noch mit Leserechten und mit festgeschriebenem `Cargo.lock`.
 
 ## [1.2.0] – 2026-12-11
 

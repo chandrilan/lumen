@@ -8,14 +8,14 @@ Danke für dein Interesse an Lumen.
 - Rust 1.87 oder neuer
 - Cargo
 
-Lumen hat derzeit keine externen Cargo-Dependencies.
+Für die vollständige Test-Suite werden außerdem `tar`, `zip`, `unzip` und `ripgrep` benötigt; Tests ohne passendes Programm werden übersprungen.
 
 ## Änderungen vorbereiten
 
 1. Halte Änderungen fokussiert und beschreibe den Zweck im Commit.
 2. Ergänze oder aktualisiere Tests für geändertes Verhalten.
 3. Vermeide unnötige Dependencies und halte plattformspezifischen Code klar abgegrenzt.
-4. Begründe jeden notwendigen `unsafe`-Block direkt am Code und beschränke ihn auf das Terminal-Modul.
+4. `unsafe` ist im gesamten Projekt per Lint verboten.
 
 ## Qualitätsprüfungen
 

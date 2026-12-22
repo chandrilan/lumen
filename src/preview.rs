@@ -4,32 +4,78 @@
 use std::fs;
 use std::path::Path;
 
-use crate::fs_ops::{self, Entry};
+use crate::fs_ops::{self, Entry, Progress};
+use crate::width::{str_width, truncate};
 
 const MAX_BYTES: u64 = 64 * 1024;
 const MAX_LINES: usize = 400;
 const MAX_ENTRIES: usize = 300;
+/// Größte Spaltenbreite der CSV/TSV-Tabelle.
+const MAX_CELL: usize = 32;
 const TAB: &str = "    ";
 
 /// Was in der Vorschauspalte angezeigt wird.
 #[derive(Debug)]
 pub enum Preview {
     None,
-    Dir { entries: Vec<Entry>, total: usize },
-    Archive { entries: Vec<String>, total: usize },
-    Text { lines: Vec<String> },
-    Structured { title: String, lines: Vec<String> },
-    Metadata { title: String, lines: Vec<String> },
-    Hex { lines: Vec<String>, size: u64 },
+    /// Wird gerade im Hintergrund erzeugt.
+    Loading,
+    Dir {
+        entries: Vec<Entry>,
+        total: usize,
+    },
+    Archive {
+        entries: Vec<String>,
+        total: usize,
+    },
+    Text {
+        lines: Vec<String>,
+    },
+    Structured {
+        title: String,
+        lines: Vec<String>,
+    },
+    Metadata {
+        title: String,
+        lines: Vec<String>,
+    },
+    Hex {
+        lines: Vec<String>,
+        size: u64,
+    },
     Empty,
     Error(String),
 }
 
 impl Preview {
+    /// Zeilenzahl für das Verschieben der Vorschau.
+    pub fn len(&self) -> usize {
+        match self {
+            Self::None | Self::Loading | Self::Empty | Self::Error(_) => 0,
+            Self::Dir { entries, .. } => entries.len(),
+            Self::Archive { entries, .. } => entries.len(),
+            Self::Text { lines } => lines.len(),
+            // Diese Ansichten beginnen mit einer Titelzeile.
+            Self::Structured { lines, .. }
+            | Self::Metadata { lines, .. }
+            | Self::Hex { lines, .. } => lines.len() + 1,
+        }
+    }
+
+    /// Benötigt die Vorschau ein externes Programm? Dann kann sie spürbar
+    /// dauern und darf die Oberfläche nicht aufhalten.
+    pub fn is_slow(entry: &Entry) -> bool {
+        !entry.is_dir
+            && !entry.is_broken
+            && entry.size > 0
+            && entry.mode & 0o170000 == 0o100000
+            && (fs_ops::archive_kind(&entry.path).is_some() || metadata_tool(&entry.path).is_some())
+    }
+
     /// Lädt die Vorschau direkt aus den Metadaten eines Verzeichniseintrags.
     /// So kann ein bereits privilegiert gelisteter Eintrag auch dann angezeigt
     /// werden, wenn der unprivilegierte Prozess ihn nicht erneut statten kann.
-    pub fn load_entry(entry: &Entry, show_hidden: bool) -> Self {
+    pub fn load_entry(entry: &Entry, show_hidden: bool, progress: &Progress) -> Self {
         if entry.is_broken {
             return Self::Error("Symlinkziel fehlt".to_owned());
         }
@@ -38,11 +84,11 @@ impl Preview {
         } else if entry.mode & 0o170000 != 0o100000 {
             Self::Error("Keine reguläre Datei".to_owned())
         } else if fs_ops::archive_kind(&entry.path).is_some() {
-            Self::load_archive(&entry.path)
+            Self::load_archive(&entry.path, progress)
         } else if entry.size == 0 {
             Self::Empty
         } else {
-            Self::load_text(&entry.path, entry.size)
+            Self::load_text(&entry.path, entry.size, progress)
         }
     }
 
@@ -59,11 +105,11 @@ impl Preview {
         } else if !meta.is_file() {
             Self::Error("Keine reguläre Datei".to_owned())
         } else if fs_ops::archive_kind(path).is_some() {
-            Self::load_archive(path)
+            Self::load_archive(path, &Progress::default())
         } else if meta.len() == 0 {
             Self::Empty
         } else {
-            Self::load_text(path, meta.len())
+            Self::load_text(path, meta.len(), &Progress::default())
         }
     }
 
@@ -79,8 +125,8 @@ impl Preview {
         }
     }
 
-    fn load_archive(path: &Path) -> Self {
-        match fs_ops::list_archive(path) {
+    fn load_archive(path: &Path, progress: &Progress) -> Self {
+        match fs_ops::list_archive(path, progress) {
             Ok(mut entries) => {
                 let total = entries.len();
                 entries.truncate(MAX_ENTRIES);
@@ -90,8 +136,8 @@ impl Preview {
         }
     }
 
-    fn load_text(path: &Path, len: u64) -> Self {
-        if let Some(preview) = metadata_preview(path) {
+    fn load_text(path: &Path, len: u64, progress: &Progress) -> Self {
+        if let Some(preview) = metadata_preview(path, progress) {
             return preview;
         }
         let (actual_len, buf) = match fs_ops::read_file_prefix(path, MAX_BYTES) {
@@ -116,17 +162,14 @@ impl Preview {
                 lines: pretty_json(&text)
                     .unwrap_or_else(|| text.lines().take(MAX_LINES).map(str::to_owned).collect()),
             },
-            Some("csv" | "tsv") => {
-                let delimiter = if path.extension().and_then(|ext| ext.to_str()) == Some("tsv") {
-                    '\t'
-                } else {
-                    ','
-                };
-                Self::Structured {
-                    title: "CSV".to_owned(),
-                    lines: format_delimited(&text, delimiter),
-                }
-            }
+            Some("csv") => Self::Structured {
+                title: "CSV".to_owned(),
+                lines: format_delimited(&text, ','),
+            },
+            Some("tsv") => Self::Structured {
+                title: "TSV".to_owned(),
+                lines: format_delimited(&text, '\t'),
+            },
             Some("toml") => Self::Structured {
                 title: "TOML".to_owned(),
                 lines: text
@@ -155,15 +198,15 @@ impl Preview {
     }
 }
 
-/// Zeigt externe Metadaten an, sofern das passende optionale Systemwerkzeug vorhanden ist.
-fn metadata_preview(path: &Path) -> Option<Preview> {
+/// Titel, Programm und Argumente des Werkzeugs, das Metadaten zu `path` liefert.
+fn metadata_tool(path: &Path) -> Option<(&'static str, &'static str, &'static [&'static str])> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let (title, program, args): (&str, &str, Vec<&str>) = match ext.as_str() {
-        "pdf" => ("PDF-Metadaten", "pdfinfo", vec![]),
-        "mp3" | "m4a" | "flac" | "ogg" | "wav" | "opus" | "aac" => (
+    match ext.as_str() {
+        "pdf" => Some(("PDF-Metadaten", "pdfinfo", &[])),
+        "mp3" | "m4a" | "flac" | "ogg" | "wav" | "opus" | "aac" => Some((
             "Audio-Metadaten",
             "ffprobe",
-            vec![
+            &[
                 "-v",
                 "error",
                 "-show_entries",
@@ -171,11 +214,11 @@ fn metadata_preview(path: &Path) -> Option<Preview> {
                 "-of",
                 "default=noprint_wrappers=1",
             ],
-        ),
-        "mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v" => (
+        )),
+        "mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v" => Some((
             "Video-Metadaten",
             "ffprobe",
-            vec![
+            &[
                 "-v",
                 "error",
                 "-show_entries",
@@ -183,21 +226,17 @@ fn metadata_preview(path: &Path) -> Option<Preview> {
                 "-of",
                 "default=noprint_wrappers=1",
             ],
-        ),
-        _ => return None,
-    };
-    let output = if program == "pdfinfo" {
-        std::process::Command::new(program)
-            .arg(path)
-            .output()
-            .ok()?
-    } else {
-        std::process::Command::new(program)
-            .args(args)
-            .arg(path)
-            .output()
-            .ok()?
-    };
+        )),
+        _ => None,
+    }
+}
+
+/// Zeigt externe Metadaten an, sofern das passende optionale Systemwerkzeug vorhanden ist.
+fn metadata_preview(path: &Path, progress: &Progress) -> Option<Preview> {
+    let (title, program, args) = metadata_tool(path)?;
+    let mut command = std::process::Command::new(program);
+    command.args(args).arg(path);
+    let output = fs_ops::run_tool(command, progress).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -212,7 +251,7 @@ fn metadata_preview(path: &Path) -> Option<Preview> {
 /// Einfache, begrenzte JSON-Einrückung; Zeichenketten und Escape-Sequenzen bleiben erhalten.
 fn pretty_json(input: &str) -> Option<Vec<String>> {
     let mut out = String::new();
-    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    let (mut depth, mut quoted, mut escaped, mut breaks) = (0usize, false, false, 0usize);
     for ch in input.chars() {
         if quoted {
             out.push(ch);
@@ -233,15 +272,18 @@ fn pretty_json(input: &str) -> Option<Vec<String>> {
             '{' | '[' => {
                 out.push(ch);
                 depth += 1;
+                breaks += 1;
                 out.push('\n');
                 out.push_str(&"  ".repeat(depth));
             }
             '}' | ']' => {
                 depth = depth.saturating_sub(1);
-                if !out.ends_with("  ")
-                    && !out.ends_with('\n')
-                    && !(out.ends_with('{') || out.ends_with('['))
-                {
+                // Leere Objekte und Listen bleiben kompakt: `{}` statt `{ … }`.
+                let filled = out.trim_end().len();
+                if out[..filled].ends_with(['{', '[']) {
+                    out.truncate(filled);
+                } else {
+                    breaks += 1;
                     out.push('\n');
                     out.push_str(&"  ".repeat(depth));
                 }
@@ -249,6 +291,7 @@ fn pretty_json(input: &str) -> Option<Vec<String>> {
             }
             ',' => {
                 out.push(ch);
+                breaks += 1;
                 out.push('\n');
                 out.push_str(&"  ".repeat(depth));
             }
@@ -256,7 +299,7 @@ fn pretty_json(input: &str) -> Option<Vec<String>> {
             c if c.is_whitespace() => {}
             _ => out.push(ch),
         }
-        if out.lines().count() > MAX_LINES {
+        if breaks > MAX_LINES {
             break;
         }
     }
@@ -308,7 +351,7 @@ fn format_delimited(input: &str, delimiter: char) -> Vec<String> {
     let mut widths = vec![0usize; columns];
     for row in &rows {
         for (i, cell) in row.iter().take(columns).enumerate() {
-            widths[i] = widths[i].max(cell.chars().count().min(32));
+            widths[i] = widths[i].max(str_width(cell).min(MAX_CELL));
         }
     }
     rows.iter()
@@ -319,8 +362,9 @@ fn format_delimited(input: &str, delimiter: char) -> Vec<String> {
                 .take(columns)
                 .enumerate()
                 .map(|(i, cell)| {
-                    let value: String = cell.chars().take(32).collect();
-                    format!("{value:<width$}", width = widths[i])
+                    let value = truncate(cell, MAX_CELL);
+                    let padding = widths[i].saturating_sub(str_width(&value));
+                    format!("{value}{}", " ".repeat(padding))
                 })
                 .collect::<Vec<_>>()
                 .join(" │ ");
@@ -386,6 +430,29 @@ mod tests {
         let lines = pretty_json(r#"{"name":"alpha","items":[1,2]}"#).expect("valid JSON");
         assert!(lines.len() > 1);
         assert!(lines.iter().any(|line| line.contains("\"name\": ")));
+    }
+
+    #[test]
+    fn json_preview_keeps_empty_containers_compact() {
+        let lines = pretty_json(r#"{"a":{},"b":[ ],"c":[{}]}"#).expect("valid JSON");
+        assert_eq!(
+            lines,
+            [
+                "{",
+                "  \"a\": {},",
+                "  \"b\": [],",
+                "  \"c\": [",
+                "    {}",
+                "  ]",
+                "}"
+            ]
+        );
+    }
+
+    #[test]
+    fn delimited_columns_align_by_display_width() {
+        let lines = format_delimited("日本,x\nab,y", ',');
+        assert_eq!(lines, ["日本 │ x", "ab   │ y"]);
     }
 
     #[test]

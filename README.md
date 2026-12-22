@@ -14,15 +14,16 @@ Linux · Rust · GPL-3.0-or-later
 
 Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers ins Terminal: links der Kontext, in der Mitte die Dateiliste, rechts die Vorschau. Die Oberfläche bleibt auch bei schmalen Terminals sinnvoll nutzbar und zeichnet nur geänderte Zellen neu.
 
-> **Release-Linie:** 1.2.0 · Linux-only · Rust 1.87+
+> **Release-Linie:** 1.3.0 · Linux-only · Rust 1.87+
 
 ## Auf einen Blick
 
 - **Direkte Navigation:** Pfeiltasten oder Vim-ähnliche Tasten, Home/Ende, Seitenwechsel, Pfadsprung und mehrere Tabs.
 - **Textbearbeitung:** `Enter` öffnet erkannte Textdateien in `nano`; bei fehlenden Schreibrechten kann eine sitzungsweite Admin-Freigabe mit `!` aktiviert werden.
-- **Schneller Überblick:** Ordner zuerst, Sortierung nach Name, optional rekursiver Ordner-/Dateigröße oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status. Rekursive Ordnerstatistiken sind standardmäßig aus und werden mit `i` bei Bedarf aktiviert; Ergebnisse werden pro Pfad bis zum Programmende zwischengespeichert.
+- **Schneller Überblick:** Ordner zuerst, Sortierung nach Name, optional rekursiver Ordner-/Dateigröße oder Änderungszeit, Dateityp-Farben, Größe, Änderungsalter, Rechte und Symlink-Status. Rekursive Ordnerstatistiken sind standardmäßig aus und werden mit `i` bei Bedarf aktiviert; sie werden im Hintergrund berechnet und zwischengespeichert, bis `R` sie aktualisiert.
 - **Erweiterte Vorschau:** Ordner, Text und Hexdump; JSON wird eingerückt, CSV/TSV als Spaltentabelle und TOML/YAML zeilenweise dargestellt. PDF- sowie Audio-/Videometadaten erscheinen, wenn `pdfinfo` bzw. `ffprobe` installiert ist. Die Vorschau ist begrenzt und öffnet keine FIFOs oder Gerätedateien.
-- **Hintergrundoperationen:** Kopieren, Verschieben und Löschen blockieren die Oberfläche nicht; Fortschritt und Abbruchanforderung werden angezeigt.
+- **Hintergrundoperationen:** Kopieren, Verschieben, Löschen, Archivoperationen und Inhaltssuche blockieren die Oberfläche nicht; Fortschritt wird angezeigt, `Ctrl-X` bricht ab.
+- **Rückgängig:** `u` nimmt Umbenennen, Verschieben und Papierkorb-Aktionen zurück.
 - **Sichere Dateioperationen:** Mehrfachauswahl, Kopieren, Ausschneiden, Einfügen, Umbenennen, Erstellen, Papierkorb und bestätigtes endgültiges Löschen. Überschreiben wird verhindert.
 - **Schnelles Finden:** Live-Filter im aktuellen Verzeichnis und Anzeige versteckter Dateien. Mit `Ctrl-F` lässt sich zusätzlich rekursiv in Textdateien suchen (benötigt `ripgrep`/`rg`).
 - **Archive:** TAR- und ZIP-Archive mit `Enter` als schreibgeschützte Verzeichnisstruktur öffnen, verschachtelt navigieren und Dateien daraus kopieren; außerdem Archive entpacken, erstellen und zu bestehenden ZIP- bzw. unkomprimierten TAR-Archiven hinzufügen.
@@ -40,7 +41,7 @@ Lumen bringt die Klarheit eines modernen Zwei- bzw. Dreispalten-Dateimanagers in
 - `ripgrep` (`rg`, optional) für die rekursive Inhaltssuche
 - `xdg-open` für das Öffnen mit der Desktop-Standardanwendung
 - `pdfinfo` (optional) für PDF-Metadaten und `ffprobe` (optional) für Audio-/Videometadaten
-- `gio` (GLib/GIO) für das Verschieben in den Papierkorb
+- `gio` (optional, GLib/GIO) für die Papierkörbe anderer Laufwerke
 - `tar` sowie `unzip` und `zip` für Archivfunktionen (je nach Format)
 
 ### Aus dem Quellcode
@@ -100,14 +101,18 @@ Das Skript lädt das Release-Archiv, prüft dessen SHA-256-Prüfsumme und instal
 | `:` | Absoluten oder relativen Pfad direkt öffnen |
 | `.` | Versteckte Dateien ein-/ausblenden |
 | `/` | Live-Filter starten |
-| `R` / `F5` | Verzeichnis neu laden |
+| `R` / `F5` | Verzeichnis neu laden und Ordnergrößen neu berechnen |
 | `Space` | Eintrag markieren |
 | `a` | Alle sichtbaren Einträge markieren / Markierung aufheben |
 | `y` `x` `p` | Kopieren / Ausschneiden / Einfügen |
 | `d` / `Delete` | In den Papierkorb |
+| `u` | Umbenennen, Verschieben oder Papierkorb rückgängig machen |
 | `D` | Endgültig löschen (Bestätigung erforderlich) |
 | `r` / `F2` | Umbenennen |
 | `n` / `N` | Neue Datei / neuer Ordner |
+| `m` | Unix-Berechtigungen bearbeiten (Oktalmodus) |
+| `J` / `K` | Vorschau nach unten / oben verschieben |
+| `Ctrl-X` | Laufende Hintergrundoperation abbrechen |
 | `Esc` | Filter, Markierung oder Zwischenablage aufheben |
 | `?` / `F1` | Hilfe anzeigen |
 | `q` / `Ctrl-C` | Beenden |

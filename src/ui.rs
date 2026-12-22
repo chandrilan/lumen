@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::app::{App, Confirm, Input, InputKind, Mode, count_label};
+use crate::app::{App, Confirm, HELP_ROWS, Input, InputKind, Mode, count_label};
 use crate::fs_ops::{self, Entry};
 use crate::preview::Preview;
 use crate::render::{Buffer, Rect, Rgb, Style};
@@ -86,8 +86,8 @@ pub fn draw(app: &App, buf: &mut Buffer, now: SystemTime) {
     }
     draw_status(app, buf, height - 2);
     draw_prompt(app, buf, height - 1);
-    if matches!(app.mode, Mode::Help) {
-        draw_help(buf);
+    if let Mode::Help(scroll) = app.mode {
+        draw_help(buf, scroll);
     }
 }
 
@@ -296,13 +296,17 @@ fn draw_header(app: &App, buf: &mut Buffer) {
     let after_tab = buf.put_str(tab_x, 0, &tab_label, tab_style, width.saturating_sub(tab_x));
 
     let mut right = width;
+    // Der Pfad behält auch auf schmalen Terminals mindestens die Hälfte der Zeile.
+    let badge = (width / 4).clamp(3, 26);
     if let Some(query) = &app.content_search {
-        let label = format!(" Inhalt: {} ", truncate(query, 20));
-        right -= right_aligned(buf, right, 0, &label, Style::new(CRUST, TEAL).bold()) + 1;
+        let label = format!(" Inhalt: {} ", truncate(query, badge));
+        let used = right_aligned(buf, right, 0, &label, Style::new(CRUST, TEAL).bold());
+        right = right.saturating_sub(used + 1);
     }
     if !app.filter.is_empty() {
-        let label = format!(" / {} ", truncate(&app.filter, 20));
-        right -= right_aligned(buf, right, 0, &label, Style::new(CRUST, YELLOW).bold()) + 1;
+        let label = format!(" / {} ", truncate(&app.filter, badge));
+        let used = right_aligned(buf, right, 0, &label, Style::new(CRUST, YELLOW).bold());
+        right = right.saturating_sub(used + 1);
     }
     let path_x = tab_x + after_tab + 1;
     let room = right.saturating_sub(path_x + 1);
@@ -317,10 +321,15 @@ fn draw_header(app: &App, buf: &mut Buffer) {
 }
 
 fn draw_parent(app: &App, buf: &mut Buffer, rect: Rect) {
-    let title = app.cwd.parent().map(dir_title).unwrap_or_default();
+    // In einem geöffneten Archiv zählt dessen Ort, nicht das temporäre Verzeichnis.
+    let here = app.shown_path(&app.cwd);
+    let title = here
+        .parent()
+        .map(|parent| dir_title(app.shown_path(parent)))
+        .unwrap_or_default();
     draw_box(buf, rect, &title, false);
     let inner = rect.inner();
-    let current = app.parent.iter().position(|entry| entry.path == app.cwd);
+    let current = app.parent.iter().position(|entry| entry.path == here);
     let offset = centered_offset(app.parent.len(), inner.h, current.unwrap_or(0));
     for (row, entry) in app.parent.iter().skip(offset).take(inner.h).enumerate() {
         let selected = current == Some(offset + row);
@@ -337,7 +346,7 @@ fn draw_parent(app: &App, buf: &mut Buffer, rect: Rect) {
 }
 
 fn draw_main(app: &App, buf: &mut Buffer, rect: Rect, now: SystemTime) {
-    draw_box(buf, rect, &dir_title(&app.cwd), true);
+    draw_box(buf, rect, &dir_title(app.shown_path(&app.cwd)), true);
     let inner = rect.inner();
     if app.len() == 0 {
         let note = if app.filter.is_empty() {
@@ -395,6 +404,7 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
         centered_note(buf, inner, "Defekter Symlink", Style::new(RED, BASE));
         return;
     }
+    let scroll = app.preview_scroll;
     match &app.preview {
         Preview::None => {}
         Preview::Empty => {
@@ -406,13 +416,19 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
                 muted,
             );
         }
+        Preview::Loading => centered_note(buf, inner, "Vorschau wird geladen …", muted),
         Preview::Hex { lines, size } => {
             let title = format!("Hexdump · {}", fs_ops::human_size(*size));
             centered_note(buf, Rect { h: 1, ..inner }, &title, muted);
-            for (row, line) in lines.iter().take(inner.h.saturating_sub(1)).enumerate() {
+            for (index, line) in lines
+                .iter()
+                .enumerate()
+                .skip(scroll)
+                .take(inner.h.saturating_sub(1))
+            {
                 buf.put_str(
                     inner.x + 1,
-                    inner.y + row + 1,
+                    inner.y + index - scroll + 1,
                     line,
                     Style::new(TEXT, BASE),
                     inner.w.saturating_sub(2),
@@ -421,8 +437,8 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
         }
         Preview::Error(reason) => centered_note(buf, inner, reason, Style::new(RED, BASE)),
         Preview::Archive { entries, .. } => {
-            for (row, entry) in entries.iter().take(inner.h).enumerate() {
-                let y = inner.y + row;
+            for (index, entry) in entries.iter().enumerate().skip(scroll).take(inner.h) {
+                let y = inner.y + index - scroll;
                 buf.put_str(inner.x + 1, y, "·", Style::new(PEACH, BASE), 1);
                 buf.put_str(
                     inner.x + 3,
@@ -434,10 +450,10 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
             }
         }
         Preview::Dir { entries, .. } => {
-            for (row, entry) in entries.iter().take(inner.h).enumerate() {
+            for (index, entry) in entries.iter().enumerate().skip(scroll).take(inner.h) {
                 let line = Row {
                     entry,
-                    y: inner.y + row,
+                    y: inner.y + index - scroll,
                     selected: false,
                     focused: false,
                     marked: false,
@@ -451,11 +467,16 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
             let gutter = lines.len().to_string().len();
             let text_x = inner.x + gutter + 2;
             let text_width = inner.w.saturating_sub(gutter + 3);
-            for (row, line) in lines.iter().take(inner.h.saturating_sub(1)).enumerate() {
-                let y = inner.y + row + 1;
-                let number = format!("{:>gutter$}", row + 1);
+            for (index, line) in lines
+                .iter()
+                .enumerate()
+                .skip(scroll)
+                .take(inner.h.saturating_sub(1))
+            {
+                let y = inner.y + index - scroll + 1;
+                let number = format!("{:>gutter$}", index + 1);
                 let trimmed = line.trim_start();
-                let style = if row == 0 {
+                let style = if index == 0 {
                     Style::new(PEACH, BASE).bold()
                 } else if trimmed.starts_with('#')
                     || trimmed.starts_with('{')
@@ -473,9 +494,9 @@ fn draw_preview(app: &App, buf: &mut Buffer, rect: Rect) {
             let gutter = lines.len().to_string().len();
             let text_x = inner.x + gutter + 2;
             let text_width = inner.w.saturating_sub(gutter + 3);
-            for (row, line) in lines.iter().take(inner.h).enumerate() {
-                let y = inner.y + row;
-                let number = format!("{:>gutter$}", row + 1);
+            for (index, line) in lines.iter().enumerate().skip(scroll).take(inner.h) {
+                let y = inner.y + index - scroll;
+                let number = format!("{:>gutter$}", index + 1);
                 buf.put_str(inner.x + 1, y, &number, Style::new(SURFACE2, BASE), gutter);
                 buf.put_str(text_x, y, line, Style::new(TEXT, BASE), text_width);
             }
@@ -499,7 +520,8 @@ fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
     let mut right = width.saturating_sub(1);
     if app.len() > 0 {
         let position = format!(" {}/{} ", app.selected + 1, app.len());
-        right -= right_aligned(buf, right, y, &position, Style::new(CRUST, LAVENDER).bold()) + 1;
+        let used = right_aligned(buf, right, y, &position, Style::new(CRUST, LAVENDER).bold());
+        right = right.saturating_sub(used + 1);
     }
     let mut segments = Vec::new();
     if !app.marks.is_empty() {
@@ -523,13 +545,16 @@ fn draw_status(app: &App, buf: &mut Buffer, y: usize) {
         segments.push(progress);
     }
     if !segments.is_empty() {
-        let line = segments.join("  ·  ");
-        right -= right_aligned(buf, right, y, &line, Style::new(MAUVE, MANTLE)) + 2;
+        let line = truncate(&segments.join("  ·  "), right);
+        let used = right_aligned(buf, right, y, &line, Style::new(MAUVE, MANTLE));
+        right = right.saturating_sub(used + 2);
     }
 
     let Some(entry) = app.current() else { return };
     let detail = if entry.is_dir && !entry.is_symlink && !app.stats_enabled {
         "Ordnerstatistik aus".to_owned()
+    } else if app.stats_pending(&entry.path) {
+        "wird berechnet …".to_owned()
     } else if entry.is_dir && !entry.is_symlink {
         entry.directory_items.map_or_else(
             || "Größe/Anzahl nicht vollständig lesbar".to_owned(),
@@ -613,7 +638,7 @@ fn draw_input(buf: &mut Buffer, y: usize, input: &Input) {
         InputKind::Filter => " Filter ",
         InputKind::GoTo => " Pfad öffnen ",
         InputKind::ContentSearch => " Inhalte suchen ",
-        InputKind::ArchiveCreate => " Archiv erstellen ",
+        InputKind::ArchiveCreate(_) => " Archiv erstellen ",
         InputKind::Permissions(_) => " Berechtigungen (Oktal) ",
     };
     let used = buf.put_str(1, y, label, Style::new(CRUST, MAUVE).bold(), width);
@@ -636,21 +661,39 @@ fn draw_input(buf: &mut Buffer, y: usize, input: &Input) {
     buf.put_str(at, y, &rest, text_style, (x + room).saturating_sub(at));
 }
 
-fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
-    let width = buf.width();
-    let subject = match confirm.paths.as_slice() {
+fn delete_question(paths: &[PathBuf], permanent: bool, elsewhere: bool) -> (String, Rgb) {
+    let mut subject = match paths {
         [single] => format!(
             "„{}“",
             single
                 .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
         ),
         many => format!("{} Einträge", many.len()),
     };
-    let (question, color) = if confirm.permanent {
+    if elsewhere {
+        subject.push_str(" (auch aus anderen Ordnern)");
+    }
+    if permanent {
         (format!("{subject} endgültig löschen?"), RED)
     } else {
         (format!("{subject} in den Papierkorb verschieben?"), YELLOW)
+    }
+}
+
+fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
+    let width = buf.width();
+    let (question, color) = match confirm {
+        Confirm::Delete {
+            permanent,
+            paths,
+            elsewhere,
+        } => delete_question(paths, *permanent, *elsewhere),
+        Confirm::Undo(label) => (format!("Rückgängig machen – {label}?"), YELLOW),
+        Confirm::Quit => (
+            "Eine Operation läuft noch. Abbrechen und beenden?".to_owned(),
+            RED,
+        ),
     };
     let used = buf.put_str(1, y, " ! ", Style::new(CRUST, color).bold(), width);
     let room = width.saturating_sub(used + 22);
@@ -669,21 +712,19 @@ fn draw_confirm(buf: &mut Buffer, y: usize, confirm: &Confirm) {
     );
 }
 
-fn draw_help(buf: &mut Buffer) {
-    const LINES: [(&str, &str); 31] = [
+fn draw_help(buf: &mut Buffer, scroll: usize) {
+    const LINES: [(&str, &str); HELP_ROWS] = [
         ("↑ ↓  j k", "Auswählen"),
         ("← h  Backspace", "Ordner zurück"),
         (
-            "→ l  Enter",
-            "Ordner / Archiv öffnen, Text mit nano bearbeiten",
+            "→ l  /  Enter",
+            "Öffnen (Standard-App) / Text in nano bearbeiten",
         ),
         ("g G  Home End", "Anfang / Ende"),
         ("PgUp PgDn", "Seitenweise"),
+        ("J  K", "Vorschau nach unten / oben verschieben"),
         ("~  :", "Home-Ordner / Pfad direkt öffnen"),
-        (
-            "Ctrl-T / Tab / Ctrl-W",
-            "Tabs öffnen / wechseln / schließen",
-        ),
+        ("Ctrl-T Tab Ctrl-W", "Tabs öffnen / wechseln / schließen"),
         ("f / F", "Favorit setzen / nächsten Favoriten öffnen"),
         (".  /", "Versteckte Dateien / Namensfilter"),
         ("s", "Sortierung: Name / Größe / Änderung"),
@@ -698,6 +739,7 @@ fn draw_help(buf: &mut Buffer) {
         ("m", "Unix-Berechtigungen bearbeiten (Oktalmodus)"),
         ("Ctrl-X", "Laufende Hintergrundoperation abbrechen"),
         ("n  N", "Neue Datei · Neuer Ordner"),
+        ("u", "Umbenennen/Verschieben/Papierkorb rückgängig"),
         ("Esc", "Filter · Markierung aufheben"),
         ("?  F1", "Diese Hilfe"),
         ("! ", "Admin-Sitzung aktivieren (sudo)"),
@@ -707,11 +749,10 @@ fn draw_help(buf: &mut Buffer) {
         ("e", "Archiv entpacken (ohne Überschreiben)"),
         ("z", "Auswahl als TAR/ZIP archivieren"),
         ("A", "Markierte Einträge zum markierten Archiv hinzufügen"),
-        ("", "Beliebige Taste schließt die Hilfe"),
     ];
     let (width, height) = (buf.width(), buf.height());
-    let w = 62.min(width.saturating_sub(2));
-    let h = (LINES.len() + 2).min(height.saturating_sub(2));
+    let w = 76.min(width.saturating_sub(2));
+    let h = (LINES.len() + 3).min(height.saturating_sub(2));
     let rect = Rect {
         x: (width - w) / 2,
         y: (height - h) / 2,
@@ -723,12 +764,7 @@ fn draw_help(buf: &mut Buffer) {
 
     let inner = rect.inner();
     let content_rows = inner.h.saturating_sub(1);
-    for (row, (key, label)) in LINES
-        .iter()
-        .take(LINES.len().saturating_sub(1))
-        .take(content_rows)
-        .enumerate()
-    {
+    for (row, (key, label)) in LINES.iter().skip(scroll).take(content_rows).enumerate() {
         let y = inner.y + row;
         if label.is_empty() {
             buf.put_str(
@@ -739,26 +775,29 @@ fn draw_help(buf: &mut Buffer) {
                 inner.w.saturating_sub(2),
             );
         } else {
-            buf.put_str(inner.x + 2, y, key, Style::new(LAVENDER, BASE).bold(), 16);
+            buf.put_str(inner.x + 2, y, key, Style::new(LAVENDER, BASE).bold(), 17);
             buf.put_str(
-                inner.x + 19,
+                inner.x + 20,
                 y,
                 label,
                 Style::new(SUBTEXT0, BASE),
-                inner.w.saturating_sub(20),
+                inner.w.saturating_sub(21),
             );
         }
     }
     if inner.h > 0 {
-        if let Some((_, footer)) = LINES.last() {
-            buf.put_str(
-                inner.x + 1,
-                inner.y + inner.h - 1,
-                footer,
-                Style::new(MAUVE, BASE),
-                inner.w.saturating_sub(2),
-            );
-        }
+        let footer = if content_rows < LINES.len() {
+            "↑ ↓ blättern · Beliebige andere Taste schließt die Hilfe"
+        } else {
+            "Beliebige Taste schließt die Hilfe"
+        };
+        buf.put_str(
+            inner.x + 1,
+            inner.y + inner.h - 1,
+            footer,
+            Style::new(MAUVE, BASE),
+            inner.w.saturating_sub(2),
+        );
     }
 }
 
@@ -832,9 +871,16 @@ mod tests {
     fn help_overlay_is_drawn_on_top() -> io::Result<()> {
         let (_tmp, mut app) = sample()?;
         app.handle_key(Key::Char('?'));
-        let screen = rendered(&app, 100, 30).join("\n");
+        let screen = rendered(&app, 100, 40).join("\n");
         assert!(screen.contains("Tastenkürzel"));
         assert!(screen.contains("Beliebige Taste"));
+        assert!(screen.contains("Markierte Einträge zum markierten Archiv"));
+
+        app.set_rows(visible_rows(24));
+        app.handle_key(Key::PageDown);
+        let screen = rendered(&app, 80, 24).join("\n");
+        assert!(screen.contains("↑ ↓ blättern"));
+        assert!(screen.contains("Markierte Einträge zum markierten Archiv"));
         Ok(())
     }
 
@@ -858,6 +904,22 @@ mod tests {
                 .last()
                 .is_some_and(|line| line.contains("endgültig löschen"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn crowded_header_and_status_fit_every_width() -> io::Result<()> {
+        let (_tmp, mut app) = sample()?;
+        for key in [Key::Char('a'), Key::Char('y'), Key::Char('a')] {
+            app.handle_key(key);
+        }
+        app.show_hidden = true;
+        app.stats_enabled = true;
+        app.content_search = Some("ein recht langer Suchbegriff".to_owned());
+        app.filter = "ein ebenso langer Filter".to_owned();
+        for width in MIN_WIDTH..140 {
+            rendered(&app, width, 24);
+        }
         Ok(())
     }
 
